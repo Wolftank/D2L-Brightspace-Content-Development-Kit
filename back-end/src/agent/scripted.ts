@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BuildableAvenue } from '@cdk/contract';
+import type { BuildableAvenue, ModelOption } from '@cdk/contract';
 import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
 import { toolCategory } from './progress.js';
 import type {
@@ -44,6 +44,22 @@ const FAILURES: Partial<Record<Scenario, { code: TurnErrorCode; message: string 
 const LONG_STEP_MS = 20_000;
 
 const SESSION_ID = 'scripted-session';
+
+/** The scripted agent's default model, which the `standard` model resolves to. */
+export const SCRIPTED_DEFAULT_MODEL = 'scripted-standard-1';
+
+/** The models the scripted agent reports: an alias with every effort level, an alias with two, and a model with only the default effort. */
+export const SCRIPTED_MODELS: ModelOption[] = [
+  {
+    id: 'standard',
+    resolvesTo: SCRIPTED_DEFAULT_MODEL,
+    name: 'Standard',
+    description: 'A scripted model with every effort level',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  { id: 'quick', resolvesTo: 'scripted-quick-1', name: 'Quick', description: 'A scripted model with low and medium effort', efforts: ['low', 'medium'] },
+  { id: 'plain', name: 'Plain', description: 'A scripted model with only the default effort', efforts: [] },
+];
 const TITLE = 'Workplace Safety Training';
 const TOPIC_TITLE = 'Lab Safety Orientation';
 
@@ -324,11 +340,17 @@ function createScriptedSession(sessionId: string, workspaceDir: string, tools: T
  * topic when the message mentions a content topic or student and instructor
  * views, and a SCORM package otherwise. The marker in the instructor's
  * message picks the scenario; the same scenario always gives the same events
- * and files.
+ * and files. It reports `SCRIPTED_MODELS` as the models it can use.
  */
 export function createScriptedAgentDriver(): AgentDriver {
   return {
     name: 'scripted',
+
+    defaultModel: SCRIPTED_DEFAULT_MODEL,
+
+    async models() {
+      return SCRIPTED_MODELS;
+    },
 
     async probe(): Promise<ProbeResult> {
       return { ok: true };

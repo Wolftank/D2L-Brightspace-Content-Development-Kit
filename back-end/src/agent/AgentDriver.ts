@@ -1,4 +1,4 @@
-import type { ProgressCategory } from '@cdk/contract';
+import type { ModelOption, ProgressCategory } from '@cdk/contract';
 import type { z, ZodRawShape } from 'zod';
 
 export type AgentName = 'claude' | 'copilot' | 'scripted';
@@ -11,6 +11,12 @@ export type AgentName = 'claude' | 'copilot' | 'scripted';
  */
 export interface AgentDriver {
   readonly name: AgentName;
+
+  /** The model a request runs on until the instructor chooses one. */
+  readonly defaultModel: string;
+
+  /** The models the agent's account can use. Empty when they can't be listed. */
+  models(): Promise<ModelOption[]>;
 
   /** Reports whether the agent is installed and signed in on this host. */
   probe(): Promise<ProbeResult>;

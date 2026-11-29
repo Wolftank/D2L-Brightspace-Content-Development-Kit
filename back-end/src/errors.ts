@@ -91,6 +91,17 @@ export class FilesNotInProject extends Error {
   }
 }
 
+/** A setting the instructor can change. */
+export type SettingName = 'model' | 'effort';
+
+/** A settings change names a model that isn't listed, or an effort its model doesn't support. */
+export class InvalidSetting extends Error {
+  constructor(public readonly field: SettingName) {
+    super(`Invalid setting: ${field}`);
+    this.name = 'InvalidSetting';
+  }
+}
+
 /** Why an uploaded file was refused: its content is not an accepted type, it is empty, or it is over the size limit. */
 export type FileNotAcceptedReason = 'type' | 'empty' | 'too_large';
 
@@ -144,6 +155,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       : send(res, 'invalid_request', { code: err.code });
   }
   if (err instanceof FilesNotInProject) return send(res, 'invalid_request', { fileIds: err.fileIds });
+  if (err instanceof InvalidSetting) return send(res, 'invalid_request', { field: err.field });
   if (err instanceof FileNotAccepted) return send(res, 'file_not_accepted', { reason: err.reason });
   if (err instanceof Forbidden) return send(res, 'forbidden');
   if (err instanceof NotFound) return send(res, 'not_found');

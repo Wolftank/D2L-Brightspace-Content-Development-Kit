@@ -37,8 +37,6 @@ Copy-Item .env.example .env
 | Setting | Default | Rule |
 |---|---|---|
 | `AGENT_DRIVER` | `claude` | The agent that runs turns: `claude`, or `scripted` for development and tests (see [The scripted agent](#the-scripted-agent)) |
-| `AGENT_MODEL` | `claude-sonnet-5-5` | A model name. The agent checks the name on each turn, not at startup |
-| `AGENT_EFFORT` | the agent's default | `low`, `medium`, `high`, `xhigh`, or `max` |
 | `AGENT_MAX_STEPS` | `60` | The most model calls one request may make: a whole number, 1 or more. A request that needs more stops with a plain message. `.env.example` explains the default |
 | `AGENT_MAX_BUDGET_USD` | `10` | The most one request may spend, in US dollars: a number greater than 0, such as `2.5`. Claude applies it to the cost it reports at API prices, even when the account is billed by subscription; an agent that reports no cost is not limited by it |
 | `PORT` | `3000` | A whole number from 1 to 65535. When you change it, start the front end with `API_TARGET=http://127.0.0.1:<port>` |
@@ -51,9 +49,11 @@ Copy-Item .env.example .env
 
 `ANTHROPIC_API_KEY` is read by the Claude CLI, not by the back end.
 
+The model and its effort are not settings here: each instructor chooses them in the app, through `GET` and `PATCH /api/settings` (see [docs/architecture.md](../docs/architecture.md#settings)).
+
 ### The scripted agent
 
-`AGENT_DRIVER=scripted` replaces the agent with fixed turns that make no AI calls, so the real runner, build service, QA gate, and event stream run end to end for free. A marker in the instructor's message picks the scenario, and the same scenario always gives the same events and files. Markers shared with the front end's stub behave the same in both, so a browser spec runs against either. In a `topic` project the scripted agent builds from the content-topic starter instead of the SCORM starter. For a project with no avenue it first sets one with `set_format`: `topic` when the message mentions a content topic or student and instructor views, and `scorm` otherwise.
+`AGENT_DRIVER=scripted` replaces the agent with fixed turns that make no AI calls, so the real runner, build service, QA gate, and event stream run end to end for free. A marker in the instructor's message picks the scenario, and the same scenario always gives the same events and files. Markers shared with the front end's stub behave the same in both, so a browser spec runs against either. In a `topic` project the scripted agent builds from the content-topic starter instead of the SCORM starter. For a project with no avenue it first sets one with `set_format`: `topic` when the message mentions a content topic or student and instructor views, and `scorm` otherwise. It reports three models for the settings: `standard`, the default, with every effort level; `quick`, with `low` and `medium`; and `plain`, with only the default effort.
 
 | Marker | Turn in a `scorm` project | Turn in a `topic` project |
 |---|---|---|

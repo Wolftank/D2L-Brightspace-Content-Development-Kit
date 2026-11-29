@@ -64,9 +64,9 @@ describe('Claude turns', () => {
     };
   }
 
-  async function runTurn(settings: object = {}): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
+  async function runTurn(): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
     const { createClaudeAgentDriver } = await import('./claude.js');
-    const session = await createClaudeAgentDriver(settings).open(request());
+    const session = await createClaudeAgentDriver().open(request());
     const turn = session.send({ text: 'Hi', attachments: [] }, {}, new AbortController().signal);
     for await (const event of turn.events) void event;
     return { options: calls[0]!.options, result: await turn.result };
@@ -101,13 +101,7 @@ describe('Claude turns', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it('runs a turn with the configured model and effort', async () => {
-    const { options } = await runTurn({ model: 'claude-sonnet-5', effort: 'medium' });
-
-    expect(options).toMatchObject({ model: 'claude-sonnet-5', effort: 'medium' });
-  });
-
-  it("runs the default model, and leaves effort to Claude's default, when neither is set", async () => {
+  it("runs the default model, and leaves effort to Claude's default", async () => {
     const { options } = await runTurn();
 
     expect(options).toMatchObject({ model: 'claude-sonnet-5-5' });

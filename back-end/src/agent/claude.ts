@@ -7,7 +7,6 @@ import {
   createSdkMcpServer,
   query,
   tool,
-  type EffortLevel,
   type HookCallback,
   type HookJSONOutput,
   type McpSdkServerConfigWithInstance,
@@ -648,21 +647,10 @@ export async function* mapClaudeStream(
   }
 }
 
-/** The model Claude runs with when no model is set. */
+/** The model Claude runs with until the instructor chooses one. */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
-/** The model and reasoning effort Claude runs with. An omitted model is `DEFAULT_MODEL`; an omitted effort keeps Claude's default. */
-export interface ClaudeSettings {
-  model?: string;
-  effort?: EffortLevel;
-}
-
-/** The query options for a model and effort, leaving out an unset effort. */
-function modelOptions({ model = DEFAULT_MODEL, effort }: ClaudeSettings): Pick<Options, 'model' | 'effort'> {
-  return { model, ...(effort ? { effort } : {}) };
-}
-
-function createClaudeSession(req: SessionRequest, settings: ClaudeSettings): AgentSession {
+function createClaudeSession(req: SessionRequest): AgentSession {
   let sessionId = req.sessionId;
   const toolNames = qualifiedToolNames(req.tools);
   const toolSummaries = new Map(req.tools.tools.map((def, i) => [toolNames[i]!, def.summary]));
@@ -692,7 +680,7 @@ function createClaudeSession(req: SessionRequest, settings: ClaudeSettings): Age
         maxBudgetUsd: limits.maxBudgetUsd,
         includePartialMessages: true,
         allowedTools: buildAllowedTools(toolNames),
-        ...modelOptions(settings),
+        model: DEFAULT_MODEL,
         abortController: controller,
       };
 
@@ -782,7 +770,7 @@ function probeClaude(): Promise<ProbeResult> {
   });
 }
 
-export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDriver {
+export function createClaudeAgentDriver(): AgentDriver {
   let signIn: ChildProcess | undefined;
 
   function endSignIn(): void {
@@ -792,6 +780,12 @@ export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDri
 
   return {
     name: 'claude',
+
+    defaultModel: DEFAULT_MODEL,
+
+    async models() {
+      return [];
+    },
 
     async probe(): Promise<ProbeResult> {
       try {
@@ -816,7 +810,7 @@ export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDri
       // sessionId: that's how an agent switch or a skill fix reaches a
       // project already in progress.
       await writeWorkspaceFiles(req);
-      return createClaudeSession(req, settings);
+      return createClaudeSession(req);
     },
   };
 }

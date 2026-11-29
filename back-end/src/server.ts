@@ -12,6 +12,7 @@ import { createFilesRepo } from './db/files.js';
 import { createMessagesRepo } from './db/messages.js';
 import { createProjectsRepo } from './db/projects.js';
 import { createTurnsRepo } from './db/turns.js';
+import { createSettingsRepo } from './db/settings.js';
 import { createUsersRepo } from './db/users.js';
 import { log } from './log.js';
 import { startLogging } from './log-file.js';
@@ -23,6 +24,7 @@ import { createBuildService, type BuildService } from './services/builds.js';
 import { createFileService } from './services/files.js';
 import { createMessageService } from './services/messages.js';
 import { createProjectService } from './services/projects.js';
+import { createSettingsService } from './services/settings.js';
 import { createTurnService } from './services/turns.js';
 import { createWorkspaceService } from './services/workspaces.js';
 import { createCdkTools } from './tools/index.js';
@@ -46,7 +48,7 @@ function buildBackEnd(cfg: Config): BackEnd {
   const events = createEventService(createEventsRepo(db));
   const workspaces = createWorkspaceService({ dataDir: cfg.dataDir });
   const builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
-  const driver = createAgentDriver(cfg.agent);
+  const driver = createAgentDriver(cfg.driver);
   const avenues = createAvenueService({ projects: projectsRepo, workspaces, turns: turnsRepo, events });
 
   const sessions = createSessionService({
@@ -68,6 +70,7 @@ function buildBackEnd(cfg: Config): BackEnd {
 
   const deps: Deps = {
     users: createUsersRepo(db),
+    settings: createSettingsService({ settings: createSettingsRepo(db), driver }),
     projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo }),
     avenues,
     turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner }),
