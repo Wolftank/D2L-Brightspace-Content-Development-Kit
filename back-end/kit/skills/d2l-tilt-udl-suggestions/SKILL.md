@@ -114,11 +114,14 @@ No jargon the instructor would need to look up, and no file names or code.
 Call `mcp__cdk__record_suggestions` once, with the final list, after the last
 change to the activity in this request. Record an empty list when nothing needs
 changing, so the build shows none. The last call in a request wins.
+Suggestions reach the instructor only on the version CDK saves when this
+request changed the activity; a request that changed nothing drops them.
 
 **Do not make the suggested changes.** Build what the instructor asked for.
 They read the suggestions on the build card and ask for the ones they want.
 
-In your reply, mention the suggestions once, in a single sentence, for example
+When this request changed the activity, mention the suggestions in your reply
+once, in a single sentence, for example
 "I left two optional design suggestions on the build card.", and leave the
 details to the card. Never say that you recorded them. Say nothing about
 suggestions when you recorded none.

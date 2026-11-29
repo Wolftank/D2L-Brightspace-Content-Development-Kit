@@ -150,6 +150,14 @@ describe('CDK tools', () => {
       expect(await fs.readdir(outDir)).not.toContain('suggestions.json');
     });
 
+    it('tells the agent that a request that changed nothing shows no suggestions', async () => {
+      await addProject('p1', 'Cell division practice');
+      const { description } = toolsFor('p1').tools.find((tool) => tool.name === 'record_suggestions')!;
+
+      expect(description).toContain('A request that changed nothing in out/ makes no build, so its suggestions are dropped');
+      expect(description).toContain('mention them in your reply only when this request changed the activity');
+    });
+
     it('takes up to three suggestions whose principle belongs to their framework, and an empty list', () => {
       const input = inputOf('record_suggestions');
 

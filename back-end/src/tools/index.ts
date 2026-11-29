@@ -104,7 +104,7 @@ export function createCdkTools(deps: CdkToolsDeps, projectId: string): ToolServe
     name: 'record_suggestions',
     description:
       `Records up to ${MAX_SUGGESTIONS} optional TILT or UDL design suggestions for the activity, most useful first, as the ${SUGGESTIONS_SKILL} skill describes. ` +
-      "CDK keeps the last list recorded in a request and stores it with the build it makes when the request ends, so record an empty list when nothing needs changing. Recording changes nothing in out/ and never affects the build's QA result or download.",
+      "CDK keeps the last list recorded in a request and stores it with the build it makes when the request ends, so record an empty list when nothing needs changing. A request that changed nothing in out/ makes no build, so its suggestions are dropped and never shown; mention them in your reply only when this request changed the activity. Recording changes nothing in out/ and never affects the build's QA result or download.",
     summary: 'Noting suggestions',
     input: { suggestions: z.array(suggestionSchema).max(MAX_SUGGESTIONS) },
     async handler({ suggestions }) {
