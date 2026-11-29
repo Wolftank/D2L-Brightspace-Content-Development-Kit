@@ -99,10 +99,33 @@ export const AGENT_SETTINGS_ENV: Record<string, string> = {
 };
 
 /**
- * The plugins built into the Claude CLI. Each loads, on by default, whenever a
- * server-side feature flag for the signed-in account makes it available.
+ * The plugins built into the Claude CLI that the workspace settings turn off,
+ * as CLI 2.1.332 names them. Each loads, on by default, whenever a server-side
+ * feature flag for the signed-in account makes it available.
  */
-export const BUILT_IN_PLUGINS = ['sec-default', 'agents-md', 'plugin-authoring', 'tips', 'diff', 'claude-test'];
+export const BUILT_IN_PLUGINS = [
+  'cc-plugin-agents-md',
+  'cc-plugin-claude-test',
+  'cc-plugin-diff',
+  'cc-plugin-easel',
+  'cc-plugin-hipaa-default',
+  'cc-plugin-mermaid',
+  'cc-plugin-mods-guide',
+  'cc-plugin-plugin-authoring',
+  'cc-plugin-promos',
+  'cc-plugin-responsive-mode',
+  'cc-plugin-telemetry',
+  'cc-plugin-tips',
+  'cc-plugin-you-should-know',
+];
+
+/**
+ * The plugins built into the Claude CLI that only trusted settings can turn
+ * off, so the workspace settings cannot. Each only refuses tool calls: privacy
+ * refuses one that sends the account's email address, and sec-default guards
+ * the CLI's own settings and hooks.
+ */
+export const ALWAYS_ON_PLUGINS = ['cc-plugin-privacy', 'cc-plugin-sec-default'];
 
 /**
  * The workspace's `.claude/settings.json`: reads and searches allowed inside
@@ -183,14 +206,16 @@ export interface AllowedCapabilities {
   tools: string[];
   skills: string[];
   mcpServers: string[];
+  plugins: string[];
 }
 
-/** The tools, skills, and MCP servers a session for `req` may load. */
+/** The tools, skills, MCP servers, and plugins a session for `req` may load. */
 export function allowedCapabilities(req: Pick<SessionRequest, 'tools' | 'skills'>): AllowedCapabilities {
   return {
     tools: [...BUILT_IN_TOOLS, ...qualifiedToolNames(req.tools)],
     skills: req.skills,
     mcpServers: [req.tools.name],
+    plugins: ALWAYS_ON_PLUGINS,
   };
 }
 
@@ -213,7 +238,7 @@ export interface LoadedCapabilities {
  * Returns:
  *   One line per kind of difference, such as "unexpected tools: WebFetch";
  *   empty when the session loaded exactly its allowed tools, every allowed
- *   skill, no other MCP server, no subagent, and no plugin.
+ *   skill, no other MCP server, no subagent, and no plugin but `ALWAYS_ON_PLUGINS`.
  */
 export function capabilityDifferences(loaded: LoadedCapabilities, allowed: AllowedCapabilities): string[] {
   return [
@@ -222,7 +247,7 @@ export function capabilityDifferences(loaded: LoadedCapabilities, allowed: Allow
     listing('missing skills', without(allowed.skills, loaded.skills)),
     listing('unexpected MCP servers', without(loaded.mcp_servers.map((server) => server.name), allowed.mcpServers)),
     listing('unexpected subagents', loaded.agents ?? []),
-    listing('unexpected plugins', loaded.plugins.map((plugin) => plugin.name)),
+    listing('unexpected plugins', without(loaded.plugins.map((plugin) => plugin.name), allowed.plugins)),
   ].filter((line) => line !== '');
 }
 
