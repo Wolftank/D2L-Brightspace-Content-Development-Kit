@@ -17,10 +17,11 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo, type TurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps } from '../test/deps.js';
+import { defaultSettings, fakeDeps } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner } from '../pipeline/runner.js';
 import { createSessionService, type SessionService } from '../pipeline/sessions.js';
+import { createSuggestionStore } from '../pipeline/suggestions.js';
 import { createBuildService } from '../services/builds.js';
 import { createMessageService } from '../services/messages.js';
 import { createProjectService } from '../services/projects.js';
@@ -33,7 +34,7 @@ function stoppableAgent(): Pick<AgentDriver, 'open'> {
     async open(req) {
       return {
         sessionId: null,
-        send(input, _limits, signal) {
+        send(input, _settings, _limits, signal) {
           let resolveResult!: (result: TurnResult) => void;
           const result = new Promise<TurnResult>((resolve) => {
             resolveResult = resolve;
@@ -110,6 +111,9 @@ describe('POST /api/turns/:turnId/cancel', () => {
       sessions,
       workspaces,
       builds,
+      suggestions: createSuggestionStore(),
+      projects: projectsRepo,
+      settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
     });
     deps = fakeDeps({

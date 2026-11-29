@@ -155,17 +155,17 @@ export interface BuildError {
   nextStep: NextStep;
 }
 
-export interface PedagogyReport {
-  tilt: unknown[];
-  udl: unknown[];
-}
+/** The TILT elements an assignment states to students. */
+export type TiltElement = 'Purpose' | 'Task' | 'Criteria';
 
-export interface BuildSuggestion {
-  framework: 'tilt' | 'udl';
-  principle: string;
-  suggestion: string;
-  reason: string;
-}
+/** The UDL principles. */
+export type UdlPrinciple = 'Engagement' | 'Representation' | 'Action & Expression';
+
+/** An optional design suggestion on a build, from one TILT element or UDL principle. */
+export type BuildSuggestion = { suggestion: string; reason: string } & (
+  | { framework: 'tilt'; principle: TiltElement }
+  | { framework: 'udl'; principle: UdlPrinciple }
+);
 
 export interface Build {
   id: string;
@@ -177,8 +177,8 @@ export interface Build {
   error: BuildError | null;
   /** Hash of the output the build copied; null while checking and when the copy failed. */
   outputHash: string | null;
-  pedagogy: PedagogyReport | null;
-  suggestions?: BuildSuggestion[];
+  /** The agent's suggestions for this build, most useful first; empty when it made none. */
+  suggestions: BuildSuggestion[];
   turnId: string | null;
   createdAt: number;
 }
@@ -240,6 +240,45 @@ export interface MeResponse {
   user: User;
   mode: 'local' | 'hosted';
   agent: { name: string; ok: boolean; detail?: string };
+}
+
+/** How much reasoning effort the agent spends on a request. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** The instructor's model and effort, which each of their requests runs on from the next one. */
+export interface AgentSettings {
+  /** A model's `id`, or the full model id a model `resolvesTo`. */
+  model: string;
+  /** Null runs the agent's default effort. */
+  effort: Effort | null;
+}
+
+/** A model the instructor's agent account can use. */
+export interface ModelOption {
+  /** What `AgentSettings.model` is set to when the instructor picks this model. */
+  id: string;
+  /** The full model id that `id` stands for, when `id` is an alias such as `sonnet`. */
+  resolvesTo?: string;
+  name: string;
+  description: string;
+  /** The effort levels it supports. Empty when it runs only the agent's default effort. */
+  efforts: Effort[];
+}
+
+/** The instructor's settings and the models to choose from. `models` is empty when the agent can't list them, such as while signed out. */
+export interface SettingsResponse {
+  settings: AgentSettings;
+  models: ModelOption[];
+}
+
+/** Changes the instructor's settings. An omitted field keeps its value. */
+export interface UpdateSettingsRequest {
+  model?: string;
+  effort?: Effort | null;
+}
+
+export interface UpdateSettingsResponse {
+  settings: AgentSettings;
 }
 
 /** Creates a project. An omitted avenue lets CDK pick the format. */

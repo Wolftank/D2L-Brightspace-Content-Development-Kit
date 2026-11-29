@@ -16,6 +16,7 @@ import { readFailure } from './api/failure';
 import { BuildDownload } from './d2l/BuildDownload';
 import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
+import { TemplatePicker } from './templates/TemplatePicker';
 
 function messageText(message: Message) {
   return message.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -56,7 +57,7 @@ function BuildPanel({ build, projectAvenue, turn, statusLines, connection, outco
         {build.error && <ErrorNotice failure={readFailure(build.error)} disabled={disabled} onAskForFix={onAskForFix} onSendAgain={onSendAgain} onEdit={onEdit} onNewProject={onNewProject} />}
         {!!build.qa?.findings.length && <ul className="findings">{build.qa.findings.map((finding, index) =>
           <li key={index}><strong>{finding.severity === 'warn' ? 'WARNING' : 'ERROR'}</strong> {finding.message}{finding.because && <p>{finding.because}</p>}</li>)}</ul>}
-        {!!build.suggestions?.length && <section aria-labelledby="build-suggestions-title" className="build-suggestions">
+        {build.suggestions.length > 0 && <section aria-labelledby="build-suggestions-title" className="build-suggestions">
           <h4 id="build-suggestions-title">Suggestions</h4>
           <p>These suggestions are optional and do not affect the download.</p>
           <ul className="findings">{build.suggestions.map(({ framework, principle, suggestion, reason }, index) =>
@@ -357,7 +358,11 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
           <AttachmentLabels items={attachments.map(({ id, file }) => ({ id, name: file.name }))} onRemove={removeAttachment} disabled={sending} />
           <textarea ref={messageBox} id="request-text" value={requestText} onChange={event => setRequestText(event.target.value)} placeholder={project ? 'Describe a change or ask a question…' : 'Create a ten-question practice quiz on cell division…'} rows={3} maxLength={20000} />
           <div className="composer-footer">
-            <AttachmentPicker disabled={sending} onAdd={addAttachments} />
+            <div className="composer-tools">
+              <AttachmentPicker disabled={sending} onAdd={addAttachments} />
+              {!hasMessages && <TemplatePicker disabled={sending || savingFormat} requestText={requestText}
+                onChoose={request => { setRequestText(request); messageBox.current?.focus(); }} />}
+            </div>
             {activeTurnId && <button className="stop-request" type="button" disabled={stopping} onClick={() => void stopRequest()}>{stopping ? 'Stopping…' : 'Stop request'}</button>}
             <button disabled={cannotSend} type="submit">{sending ? 'Sending…' : isBuilding ? 'Working…' : 'Send'}</button>
           </div>

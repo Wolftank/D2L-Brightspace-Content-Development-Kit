@@ -1,5 +1,5 @@
 import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import type { BuildError, ContentBlock, FileMime, QaReport, TurnError, TurnUsage } from '@cdk/contract';
+import type { BuildError, BuildSuggestion, ContentBlock, Effort, FileMime, QaReport, TurnError, TurnUsage } from '@cdk/contract';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -10,6 +10,17 @@ export const users = sqliteTable('users', {
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+
+/** An instructor's chosen model and effort. A null `model` runs the agent's default model, and a null `effort` its default effort. */
+export const settings = sqliteTable('settings', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id),
+  model: text('model'),
+  effort: text('effort').$type<Effort>(),
+});
+
+export type StoredSettings = typeof settings.$inferSelect;
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -74,6 +85,7 @@ export const builds = sqliteTable(
     error: text('error', { mode: 'json' }).$type<BuildError>(),
     /** Hash of the output copied into the build; null while checking and when the copy failed. */
     outputHash: text('output_hash'),
+    suggestions: text('suggestions', { mode: 'json' }).notNull().default([]).$type<BuildSuggestion[]>(),
     turnId: text('turn_id'),
     createdAt: integer('created_at').notNull(),
   },

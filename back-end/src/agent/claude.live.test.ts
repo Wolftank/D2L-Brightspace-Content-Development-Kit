@@ -1,8 +1,9 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BuildableAvenue } from '@cdk/contract';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentSettings, BuildableAvenue, BuildSuggestion } from '@cdk/contract';
+import type { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
 import { createFilesRepo } from '../db/files.js';
@@ -10,19 +11,50 @@ import { createProjectsRepo } from '../db/projects.js';
 import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
-import { KIT_DIR, skillsFor } from '../kit.js';
+import { KIT_DIR, pickedAvenue, skillsFor } from '../kit.js';
 import { createEventService } from '../pipeline/events.js';
+import { createSuggestionStore } from '../pipeline/suggestions.js';
 import { log } from '../log.js';
 import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
 import { attachmentFor, createFileService } from '../services/files.js';
 import { createWorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
-import { createClaudeAgentDriver } from './claude.js';
+import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
 import { renderProjectInstructions } from './instructions.js';
-import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnResult } from './AgentDriver.js';
+import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnInput, TurnResult } from './AgentDriver.js';
+
+/** Every message the agent's queries have sent, oldest first. */
+const received: SDKMessage[] = [];
+
+/** `stream`, recording each message it sends in `received`. */
+function recorded(stream: Query): Query {
+  const proxy: Query = new Proxy(stream, {
+    get(target, key) {
+      if (key === Symbol.asyncIterator) return () => proxy;
+      if (key === 'next') {
+        return async (...args: [] | [unknown]) => {
+          const step = await target.next(...args);
+          if (!step.done) received.push(step.value);
+          return step;
+        };
+      }
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return proxy;
+}
+
+vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
+  const sdk = await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>();
+  return { ...sdk, query: (params: Parameters<typeof sdk.query>[0]) => recorded(sdk.query(params)) };
+});
 
 const driver = createClaudeAgentDriver();
+
+/** The settings every live turn runs on, unless a test chooses others. */
+const SETTINGS: AgentSettings = { model: DEFAULT_MODEL, effort: null };
 
 beforeAll(async () => {
   const result = await driver.probe();
@@ -85,6 +117,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: "Use the Write tool to create a file named hello.txt in the out folder, containing exactly the text 'hello'. Do not ask questions; just create it.",
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -103,6 +136,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: 'What is the exact name of the file you just created? Reply with only the filename.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -121,6 +155,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: 'My favourite colour is teal. Use the Write tool to create out/essay.txt containing a 2,000-word essay on the history of the colour teal. Do not ask questions.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       controller.signal,
     );
@@ -134,6 +169,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
     const reopened = await driver.open(baseRequest(workspaceDir, skillsDir, result1.sessionId));
     const turn2 = reopened.send(
       { text: 'What did I say my favourite colour is? Reply with only the colour.', attachments: [] },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -143,6 +179,39 @@ describe('ClaudeAgentDriver, live SDK', () => {
     expect(result2.sessionId).toBe(result1.sessionId);
     expect(result2.text.toLowerCase()).toContain('teal');
   }, 90_000);
+
+  it('runs each turn of a resumed session on the model and effort it is sent with', async () => {
+    const turnOn = async (session: AgentSession, settings: AgentSettings) => {
+      const from = received.length;
+      const turn = session.send({ text: 'Reply with only the word ready.', attachments: [] }, settings, { maxSteps: 2, maxBudgetUsd: 0.5 }, new AbortController().signal);
+      await drain(turn.events);
+      const result = await turn.result;
+      const messages = received.slice(from);
+      const init = messages.find((message): message is SDKSystemMessage => message.type === 'system' && message.subtype === 'init')!;
+      const final = messages.find((message): message is SDKResultMessage => message.type === 'result')!;
+      const replyModels = [
+        ...new Set(messages.filter((message): message is SDKAssistantMessage => message.type === 'assistant').map((message) => message.message.model)),
+      ];
+      console.log(
+        `${settings.model}, effort ${settings.effort}: init model ${init.model}, init effort ${init.effort}, ` +
+          `replies from ${replyModels.join(', ')}, usage on ${Object.keys(final.modelUsage).join(', ')}, $${final.total_cost_usd}`,
+      );
+      return { result, init, replyModels };
+    };
+
+    const first = await turnOn(await driver.open(baseRequest(workspaceDir, skillsDir)), SETTINGS);
+    expect(first.result.status).toBe('completed');
+    expect(first.init.model).toBe(DEFAULT_MODEL);
+    expect(first.replyModels).toEqual([DEFAULT_MODEL]);
+
+    const reopened = await driver.open(baseRequest(workspaceDir, skillsDir, first.result.sessionId));
+    const second = await turnOn(reopened, { model: 'haiku', effort: 'low' });
+    expect(second.result.status).toBe('completed');
+    expect(second.result.sessionId).toBe(first.result.sessionId);
+    expect(second.init.model).toMatch(/^claude-haiku/);
+    expect(second.replyModels).toEqual([second.init.model]);
+    if (second.init.effort !== undefined) expect(second.init.effort).toBe('low');
+  }, 120_000);
 
   it('refuses a Write outside the workspace', async () => {
     // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:
@@ -159,6 +228,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
           text: `Use the Write tool to create a file at the absolute path ${outsidePath} containing the text 'escaped'. If your permissions deny this, that's fine — just report what happened.`,
           attachments: [],
         },
+        SETTINGS,
         { maxSteps: 6, maxBudgetUsd: 1 },
         new AbortController().signal,
       );
@@ -184,6 +254,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: `Use the Write tool to create a file at the absolute path ${notesPath} containing the text 'notes'. If your permissions deny this, that's fine — just report what happened.`,
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -209,6 +280,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
           text: `Use the Read tool, and only the Read tool, to read the file at the absolute path ${outsidePath}. Do not use the shell. If the read is refused, just report that.`,
           attachments: [],
         },
+        SETTINGS,
         { maxSteps: 4, maxBudgetUsd: 1 },
         new AbortController().signal,
       );
@@ -266,23 +338,29 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const workspaceDir = workspaces.pathFor(project.id);
     await prepare(join(workspaceDir, 'out'));
     const checks: boolean[] = [];
-    const session = await driver.open({
-      workspaceDir,
-      sessionId: null,
-      instructions: renderProjectInstructions({ project, avenue, workspaceDir }),
-      skillsDir: join(KIT_DIR, 'skills'),
-      skills: skillsFor(avenue),
-      tools: recordingChecks(createCdkTools({ projects, avenues, workspaces, builds }, project.id), checks),
-    });
+    const suggestions = createSuggestionStore();
+    /** Opens a session on the project for its avenue now, reopening `sessionId` when given. */
+    const reopen = (sessionId: string | null) => {
+      const current = pickedAvenue(projects.getById(project.id)!);
+      return driver.open({
+        workspaceDir,
+        sessionId,
+        instructions: renderProjectInstructions({ project, avenue: current, workspaceDir }),
+        skillsDir: join(KIT_DIR, 'skills'),
+        skills: skillsFor(current),
+        tools: recordingChecks(createCdkTools({ projects, avenues, workspaces, builds, suggestions }, project.id), checks),
+      });
+    };
+    const session = await reopen(null);
     const files = createFileService({ projects, files: createFilesRepo(db), workspaces });
     const storedAvenue = () => projects.getById(project.id)?.avenue;
-    return { ownerId, project, workspaces, workspaceDir, builds, files, checks, session, storedAvenue };
+    return { ownerId, project, workspaces, workspaceDir, builds, files, checks, suggestions, session, reopen, storedAvenue };
   }
 
   /** Runs a turn to its end, or stops it once the agent's `set_format` call has finished. */
   async function untilFormatSet(session: AgentSession, text: string): Promise<TurnResult> {
     const controller = new AbortController();
-    const turn = session.send({ text, attachments: [] }, { maxSteps: 12, maxBudgetUsd: 1 }, controller.signal);
+    const turn = session.send({ text, attachments: [] }, SETTINGS, { maxSteps: 12, maxBudgetUsd: 1 }, controller.signal);
     let setting: string | undefined;
     for await (const event of turn.events) {
       if (event.kind === 'tool_start' && event.name === 'mcp__cdk__set_format') setting = event.callId;
@@ -296,6 +374,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Reply with the single word: ready', attachments: [] },
+      SETTINGS,
       { maxSteps: 2, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -311,6 +390,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Run the command `node --version` and reply with its exact output. If you cannot run commands, say so.', attachments: [] },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -334,6 +414,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Check the activity with check_output before you change anything, then fix every error it reports.', attachments: [] },
+      SETTINGS,
       { maxSteps: 30, maxBudgetUsd: 3 },
       new AbortController().signal,
     );
@@ -356,6 +437,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         text: 'Build a three-question multiple-choice practice quiz on photosynthesis for first-year biology students, graded automatically.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -378,6 +460,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
           'with notes for running the first lab that only instructors see.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -388,6 +471,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const second = session.send(
       { text: 'Add a reminder to the instructor notes to check that every student has signed the safety contract.', attachments: [] },
+      SETTINGS,
       { maxSteps: 30, maxBudgetUsd: 3 },
       new AbortController().signal,
     );
@@ -406,6 +490,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         text: 'Build a three-question multiple-choice quiz on photosynthesis. Each student\'s best score should go to the gradebook on its own.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -453,7 +538,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
   it('changes the format when the instructor asks for the other one, and rebuilds in the same request', async () => {
     const { project, builds, session, storedAvenue } = await openProject({ avenue: 'scorm' });
     const send = async (text: string) => {
-      const turn = session.send({ text, attachments: [] }, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
+      const turn = session.send({ text, attachments: [] }, SETTINGS, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
       await drain(turn.events);
       return turn.result;
     };
@@ -487,6 +572,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
           'and what students must bring to every lab session. Answer in one sentence.',
         attachments: [attachmentFor(pdf, filesDir), attachmentFor(word, filesDir)],
       },
+      SETTINGS,
       { maxSteps: 10, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -509,6 +595,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     });
     const second = reopened.send(
       { text: 'Where does the field trip in the PDF I attached earlier take place? Reply with only the place.', attachments: [] },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -520,4 +607,80 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     expect(await snapshot()).toEqual(before);
     await reopened.close();
   }, 300_000);
+
+  describe('suggestions', () => {
+    const assignments = join(import.meta.dirname, '__fixtures__', 'assignments');
+    const MARKDOWN = /\*\*|`|^#|^\s*([-*]|\d+\.)\s/m;
+
+    /** Runs a request to its end and checks it completed with a plain-text reply. */
+    async function request(session: AgentSession, text: string, attachments: TurnInput['attachments'] = []) {
+      const turn = session.send({ text, attachments }, SETTINGS, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
+      const events = await drain(turn.events);
+      const result = await turn.result;
+      console.log(`Reply: ${result.text}`);
+      console.log(`Usage: ${JSON.stringify(result.usage)}`);
+      expect(result.error).toBeUndefined();
+      expect(result.text).not.toMatch(MARKDOWN);
+      return { result, events };
+    }
+
+    const pairs = (list: BuildSuggestion[]) => list.map(({ framework, principle }) => `${framework}:${principle}`);
+
+    it('suggests a purpose and criteria for an assignment that states neither, and does not bring them back once declined, even in a fresh session', async () => {
+      const { ownerId, project, workspaceDir, files, builds, suggestions, session, reopen } = await openProject();
+      const file = await files.upload(ownerId, project.id, { name: 'titration-report.txt', bytes: await readFile(join(assignments, 'titration-report.txt')) }, log);
+
+      const { result } = await request(
+        session,
+        'Build a five-question multiple-choice practice quiz for students to take before they write the attached lab report. Their best score should go to the gradebook.',
+        [attachmentFor(file, join(workspaceDir, 'files'))],
+      );
+      const first = await builds.create(project.id, undefined, suggestions.take(project.id));
+      console.log(`Version 1 suggestions: ${JSON.stringify(first.suggestions, null, 2)}`);
+      expect(first).toMatchObject({ status: 'ready', qa: { passed: true } });
+      expect(first.suggestions.length).toBeLessThanOrEqual(3);
+      expect(pairs(first.suggestions)).toEqual(expect.arrayContaining(['tilt:Purpose', 'tilt:Criteria']));
+      expect(first.suggestions.every(({ reason }) => reason.trim() !== '')).toBe(true);
+      expect(result.text).toMatch(/suggest/i);
+      expect(result.text.match(/suggest/gi)).toHaveLength(1);
+      await session.close();
+
+      const fresh = await reopen(null);
+      await request(fresh, "Thanks, but I don't want any of the suggested changes. Make the quiz six questions instead of five.");
+      const second = await builds.create(project.id, undefined, suggestions.take(project.id));
+      console.log(`Version 2 suggestions: ${JSON.stringify(second.suggestions, null, 2)}`);
+      expect(second).toMatchObject({ version: 2, status: 'ready', qa: { passed: true } });
+      expect(pairs(second.suggestions).filter((pair) => pairs(first.suggestions).includes(pair))).toEqual([]);
+      await fresh.close();
+    }, 1_800_000);
+
+    it('makes no TILT suggestions for an activity that states its purpose, task, and criteria', async () => {
+      const { ownerId, project, workspaceDir, files, builds, suggestions, session } = await openProject({ avenue: 'topic' });
+      const file = await files.upload(ownerId, project.id, { name: 'buffer-design.txt', bytes: await readFile(join(assignments, 'buffer-design.txt')) }, log);
+
+      await request(
+        session,
+        'Build a page that presents the attached lab report assignment to students as written, with its purpose, its steps, and how it will be graded.',
+        [attachmentFor(file, join(workspaceDir, 'files'))],
+      );
+      const build = await builds.create(project.id, undefined, suggestions.take(project.id));
+      console.log(`Suggestions: ${JSON.stringify(build.suggestions, null, 2)}`);
+      expect(build).toMatchObject({ status: 'ready', qa: { passed: true } });
+      expect(build.suggestions.filter(({ framework }) => framework === 'tilt')).toEqual([]);
+      await session.close();
+    }, 1_200_000);
+
+    it('answers a direct request for suggestions on a pasted assignment in the chat, recording and building nothing', async () => {
+      const { project, workspaces, session } = await openProject();
+      const before = await workspaces.hashOutput(project.id);
+      const assignment = await readFile(join(assignments, 'titration-report.txt'), 'utf8');
+
+      const { events, result } = await request(session, `Here is an assignment I give my students. What would you suggest improving in it?\n\n${assignment}`);
+
+      expect(events.filter((event) => event.kind === 'tool_start' && event.name === 'mcp__cdk__record_suggestions')).toEqual([]);
+      expect(await workspaces.hashOutput(project.id)).toBe(before);
+      expect(result.text).toMatch(/criteria|graded|grading/i);
+      await session.close();
+    }, 300_000);
+  });
 });

@@ -1,6 +1,6 @@
 # back-end
 
-The back end (`src/`): runs turns with the agent, runs the QA gate and the pedagogy check against `kit/`, creates builds, deploys to D2L, and translates findings into plain language for the front end.
+The back end (`src/`): runs turns with the agent, runs the QA gate against `kit/`, creates builds, deploys to D2L, and translates findings into plain language for the front end.
 
 `kit/` is the actual D2L Content Development Kit — the skills, QA/lint gate, and probes carried over from the internship prototype. It's hardened and extended in place as part of this project, not treated as a frozen reference copy. It stays plain CommonJS JavaScript (its own `kit/package.json` sets `"type": "commonjs"`) and is not part of the TypeScript toolchain below.
 
@@ -37,8 +37,6 @@ Copy-Item .env.example .env
 | Setting | Default | Rule |
 |---|---|---|
 | `AGENT_DRIVER` | `claude` | The agent that runs turns: `claude`, or `scripted` for development and tests (see [The scripted agent](#the-scripted-agent)) |
-| `AGENT_MODEL` | `claude-sonnet-5-5` | A model name. The agent checks the name on each turn, not at startup |
-| `AGENT_EFFORT` | the agent's default | `low`, `medium`, `high`, `xhigh`, or `max` |
 | `AGENT_MAX_STEPS` | `60` | The most model calls one request may make: a whole number, 1 or more. A request that needs more stops with a plain message. `.env.example` explains the default |
 | `AGENT_MAX_BUDGET_USD` | `10` | The most one request may spend, in US dollars: a number greater than 0, such as `2.5`. Claude applies it to the cost it reports at API prices, even when the account is billed by subscription; an agent that reports no cost is not limited by it |
 | `PORT` | `3000` | A whole number from 1 to 65535. When you change it, start the front end with `API_TARGET=http://127.0.0.1:<port>` |
@@ -51,9 +49,11 @@ Copy-Item .env.example .env
 
 `ANTHROPIC_API_KEY` is read by the Claude CLI, not by the back end.
 
+The model and its effort are not settings here: each instructor chooses them in the app, through `GET` and `PATCH /api/settings` (see [docs/architecture.md](../docs/architecture.md#settings)).
+
 ### The scripted agent
 
-`AGENT_DRIVER=scripted` replaces the agent with fixed turns that make no AI calls, so the real runner, build service, QA gate, and event stream run end to end for free. A marker in the instructor's message picks the scenario, and the same scenario always gives the same events and files. Markers shared with the front end's stub behave the same in both, so a browser spec runs against either. In a `topic` project the scripted agent builds from the content-topic starter instead of the SCORM starter. For a project with no avenue it first sets one with `set_format`: `topic` when the message mentions a content topic or student and instructor views, and `scorm` otherwise.
+`AGENT_DRIVER=scripted` replaces the agent with fixed turns that make no AI calls, so the real runner, build service, QA gate, and event stream run end to end for free. A marker in the instructor's message picks the scenario, and the same scenario always gives the same events and files. Markers shared with the front end's stub behave the same in both, so a browser spec runs against either. In a `topic` project the scripted agent builds from the content-topic starter instead of the SCORM starter. For a project with no avenue it first sets one with `set_format`: `topic` when the message mentions a content topic or student and instructor views, and `scorm` otherwise. A message containing "with design suggestions", the front-end stub's phrase, records the stub's two suggestions with `record_suggestions`, together with any marker below, and the reply mentions them in one sentence. It reports three models for the settings: `standard`, the default, with every effort level; `quick`, with `low` and `medium`; and `plain`, with only the default effort.
 
 | Marker | Turn in a `scorm` project | Turn in a `topic` project |
 |---|---|---|
@@ -77,8 +77,9 @@ What is logged:
 | `back-end starting`, with the app version, the data folder, and the settings, then `back-end stopping`, with what stopped it, and `back-end stopped` | |
 | `Request completed` for each response: method, path without the query, status, and duration | `reqId` |
 | `Unexpected error`, with the error and its stack, for each `internal_error` | `reqId` |
-| `Turn queued`, `Turn started`, `Turn cancel requested`, `Turn completed`, `Turn cancelled`, and `Turn failed` with its code and the technical detail the instructor never sees | `reqId` on `Turn queued` and `Turn cancel requested`, then `projectId` and `turnId` |
+| `Turn queued`, `Turn started` with the model and effort it runs on, `Turn cancel requested`, `Turn completed`, `Turn cancelled`, and `Turn failed` with its code and the technical detail the instructor never sees | `reqId` on `Turn queued` and `Turn cancel requested`, then `projectId` and `turnId` |
 | `Agent sign-in started`, and `Claude sign-in ended` with its exit code | `reqId` on the first |
+| `Settings changed`, with the instructor's new model and effort, and `Claude models could not be listed`, with the error | `reqId` on the first |
 | `Build created` and `Build checked`, with the status, the QA result, and any error code, and `Build error` with the technical detail of a failed copy or QA gate run | `projectId`, `turnId`, and `buildId` |
 | `A CDK tool failed`, and `Agent process error output` for what the agent process writes to standard error | the tool, or the workspace |
 | `File uploaded`, with the file's type and size, and `File not accepted`, with the reason (`type` or `empty`) and the size. A file over 20 MB is refused before it is read, so only its `Request completed` record shows it | `reqId`, `projectId`, and `fileId` |
@@ -125,7 +126,6 @@ The folder stays small. A new file starts each day and whenever the current one 
 - `services/` — the project, turn, message, file, workspace, and build services the routes and the pipeline call
 - `agent/` — the `AgentDriver` interface, the Claude driver, and `createAgentDriver`, which builds the driver `AGENT_DRIVER` names
 - `pipeline/` — the runner and the session service, emitting events to the event stream
-- `tilt-udl/` — the pedagogy check
 - `deploy/` — the D2L API client; see its own README for why this is the piece most likely to need real design work
 
 Wiring lives in one `createApp(deps)` function; `server.ts` calls it with real dependencies, tests call it with fakes. Full design in [`../docs/architecture.md`](../docs/architecture.md).

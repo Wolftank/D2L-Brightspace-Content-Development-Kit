@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CreateProjectResponse, SendMessageResponse } from '@cdk/contract';
+import type { CreateProjectResponse, SendMessageResponse, SettingsResponse } from '@cdk/contract';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from './db/builds.js';
@@ -172,6 +172,27 @@ describe('server startup', () => {
     expect(storedTurn(turn.id)).toMatchObject({ status: 'cancelled', error: null });
   }, 30_000);
 
+  it("keeps the instructor's model and effort across a restart", async () => {
+    const port = await listenOnFreePort();
+    await closeBlocker();
+    const settingsUrl = `http://127.0.0.1:${port}/api/settings`;
+    await runServer(port, { AGENT_DRIVER: 'scripted' });
+
+    const changed = await fetch(settingsUrl, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'quick', effort: 'low' }),
+    });
+    expect(changed.status).toBe(200);
+    const exited = new Promise((resolve) => child!.once('exit', resolve));
+    child!.kill();
+    await exited;
+    await runServer(port, { AGENT_DRIVER: 'scripted' });
+
+    const { settings } = (await (await fetch(settingsUrl)).json()) as SettingsResponse;
+    expect(settings).toEqual({ model: 'quick', effort: 'low' });
+  }, 30_000);
+
   it('logs its data folder and settings at startup, and no secret from the environment', async () => {
     const port = await listenOnFreePort();
     await closeBlocker();
@@ -187,7 +208,7 @@ describe('server startup', () => {
     const [startup] = await logRecords();
     expect(startup).toMatchObject({
       msg: 'back-end starting',
-      settings: { port, dataDir, appVersion: '0.2.0', logLevel: 'info', agent: { driver: 'claude' } },
+      settings: { port, dataDir, appVersion: '0.2.0', logLevel: 'info', driver: 'claude' },
     });
     const logText = JSON.stringify(await logRecords());
     for (const value of Object.values(secrets)) expect(logText).not.toContain(value);
