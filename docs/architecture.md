@@ -16,16 +16,18 @@ The instructor is not a developer. They make exactly one kind of decision in the
 The resource model is what the back end stores and the HTTP API exposes, and how those things relate. Everything an instructor does creates or changes one of them. A project holds one chat. Messages, turns, files, builds, and events all hang off it.
 
 ```
-User ─< Project ─┬─< Message
-                 ├─< Turn
-                 ├─< File
-                 ├─< Build ─< Deployment
-                 └─< Event   (append-only, one sequence per project)
+User ─┬─ Settings
+      └─< Project ─┬─< Message
+                   ├─< Turn
+                   ├─< File
+                   ├─< Build ─< Deployment
+                   └─< Event   (append-only, one sequence per project)
 ```
 
 | Resource | Fields (abridged) | Notes |
 |---|---|---|
 | **User** | `id, displayName, email?, role` | One row in local mode |
+| **Settings** | `userId, model?, effort?` | The instructor's model and effort. No row, or a null field, means the agent's default |
 | **Project** | `id, ownerId, title, avenue?, targetCourse?, sessionId?, createdAt, updatedAt` | `avenue` may stay null until the agent's router skill settles it. `sessionId` is the agent's identifier for this project's session, used to reopen it. `updatedAt` is when the project was last used, which orders the project list |
 | **Message** | `id, projectId, seq, role, content[], turnId?, createdAt` | `role` is `instructor \| agent`. `content` is a list of blocks (below) |
 | **Turn** | `id, projectId, messageId, replyId?, status, startedAt?, finishedAt?, error?, usage?` | `messageId` is the instructor's message, `replyId` the final agent message; earlier agent messages in the same turn share its `turnId`. `status` is `queued \| running \| completed \| failed \| cancelled` |
@@ -79,6 +81,28 @@ GET  /api/health
 ```
 
 `agent.ok` is whether the agent is signed in, read from its stored login without a request to its provider. `POST /api/agent/sign-in` starts the agent's own sign-in, which opens in the instructor's browser. A second call replaces a sign-in still waiting, and a waiting sign-in ends when the back end shuts down.
+
+### Settings
+
+The instructor's model and effort, which each of their requests runs on.
+
+```
+GET   /api/settings   → { settings: { model, effort }, models }
+PATCH /api/settings   { model?, effort? } → { settings }
+```
+
+`models` lists the models the instructor's agent account can use, as the agent reports them, each `{ id, resolvesTo?, name, description, efforts }`. `id` is what `settings.model` is set to when the instructor picks the model, and `resolvesTo` is the full model id an alias such as `sonnet` stands for. `efforts` is the effort levels it supports, `low`, `medium`, `high`, `xhigh`, or `max`, and is empty for a model that runs only the agent's default effort. When the agent can't list its models, such as while it is signed out, `models` is empty and the settings still load. Listing them makes no request to the agent's provider; the back end keeps the list until a sign-in from the app ends.
+
+`settings.model` is the agent's default model, `claude-sonnet-5-5` for Claude, until the instructor chooses one. `settings.effort` is null for the agent's default effort, which sends no effort to the agent. The settings are stored per instructor, so they survive a restart.
+
+`PATCH` keeps a field it omits and checks the result against `models`. A model `settings.model` matches by its `id` or its `resolvesTo`. It answers `400 invalid_request`, with `details.field` naming `model` or `effort`, when:
+
+- the model is not in `models` and is not the default model, which is always allowed, so an empty list allows only the default
+- the effort is not null and not one the model supports, so the default model with no matching model in the list allows only the default effort
+
+A change to the model alone keeps the effort, so it fails when the new model doesn't support that effort.
+
+A change applies from the instructor's next request in every project, including a project whose agent session is still open: the runner reads the project owner's settings when a turn starts and sends them with the turn, and the driver applies them to that turn alone. A running request finishes with the settings it started with.
 
 ### Projects and files
 
@@ -443,7 +467,7 @@ How `back-end/src` is laid out, so that each concern above has exactly one home.
 |---|---|
 | `src/routes/` | HTTP only: parse, validate (zod), call one service, shape the response |
 | `src/preview/` | The preview origin's routes, chosen by `Host`: the emulator player and the files of ready builds |
-| `src/services/` | Projects, turns, builds, deployments, and the workspace service. Receives plain arguments, never `req`/`res` |
+| `src/services/` | Projects, turns, builds, deployments, settings, and the workspace service. Receives plain arguments, never `req`/`res` |
 | `src/pipeline/` | The runner, the session service, and the event service |
 | `src/agent/` | `AgentDriver` and the drivers |
 | `src/tools/` | The `cdk` tool handlers, plus the in-process and stdio adapters |

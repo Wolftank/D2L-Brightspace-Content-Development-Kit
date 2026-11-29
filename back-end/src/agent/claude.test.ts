@@ -131,12 +131,19 @@ describe('the workspace settings', () => {
   it('turn off every plugin built into the CLI', async () => {
     const { WORKSPACE_SETTINGS } = await import('./claude.js');
     expect(WORKSPACE_SETTINGS.enabledPlugins).toEqual({
-      'sec-default@builtin': false,
-      'agents-md@builtin': false,
-      'plugin-authoring@builtin': false,
-      'tips@builtin': false,
-      'diff@builtin': false,
-      'claude-test@builtin': false,
+      'cc-plugin-agents-md@builtin': false,
+      'cc-plugin-claude-test@builtin': false,
+      'cc-plugin-diff@builtin': false,
+      'cc-plugin-easel@builtin': false,
+      'cc-plugin-hipaa-default@builtin': false,
+      'cc-plugin-mermaid@builtin': false,
+      'cc-plugin-mods-guide@builtin': false,
+      'cc-plugin-plugin-authoring@builtin': false,
+      'cc-plugin-promos@builtin': false,
+      'cc-plugin-responsive-mode@builtin': false,
+      'cc-plugin-telemetry@builtin': false,
+      'cc-plugin-tips@builtin': false,
+      'cc-plugin-you-should-know@builtin': false,
     });
   });
 });
@@ -224,6 +231,7 @@ describe('allowedCapabilities', () => {
       tools: [...BUILT_IN_TOOLS, 'mcp__cdk__check_output'],
       skills: SKILLS,
       mcpServers: ['cdk'],
+      plugins: ['cc-plugin-privacy', 'cc-plugin-sec-default'],
     });
   });
 });
@@ -238,6 +246,15 @@ describe('capabilityDifferences', () => {
 
   it('finds none when the session loaded exactly what it may', async () => {
     expect(await differences(() => ({}))).toEqual([]);
+  });
+
+  it("finds none when the session loads the CLI's privacy and sec-default plugins", async () => {
+    const plugins = [
+      { name: 'cc-plugin-privacy', path: 'builtin' },
+      { name: 'cc-plugin-sec-default', path: 'builtin' },
+    ];
+
+    expect(await differences(() => ({ plugins }))).toEqual([]);
   });
 
   it('finds none when the session also lists skills beyond the allowed ones', async () => {
@@ -255,6 +272,7 @@ describe('capabilityDifferences', () => {
     ],
     ['a subagent', () => ({ agents: ['general-purpose'] }), 'unexpected subagents: general-purpose'],
     ['a plugin', () => ({ plugins: [{ name: 'helper', path: '/plugins/helper' }] }), 'unexpected plugins: helper'],
+    ['another built-in plugin', () => ({ plugins: [{ name: 'cc-plugin-telemetry', path: 'builtin' }] }), 'unexpected plugins: cc-plugin-telemetry'],
   ];
 
   it.each(cases)('names %s', async (_case, change, expected) => {
@@ -691,5 +709,36 @@ describe('mapClaudeStream: cancellation', () => {
       text: '',
       error: { code: 'driver_error', message: 'ECONNRESET' },
     });
+  });
+});
+
+describe('modelOption', () => {
+  it('names a model by its alias, the model it resolves to, and the effort levels it supports', async () => {
+    const { modelOption } = await import('./claude.js');
+
+    expect(
+      modelOption({
+        value: 'sonnet',
+        resolvedModel: 'claude-sonnet-5-5',
+        displayName: 'Sonnet',
+        description: 'Sonnet 5.5 · Efficient for routine tasks',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high'],
+      }),
+    ).toEqual({ id: 'sonnet', resolvesTo: 'claude-sonnet-5-5', name: 'Sonnet', description: 'Sonnet 5.5 · Efficient for routine tasks', efforts: ['low', 'medium', 'high'] });
+  });
+
+  it('gives a model without effort support only the default effort', async () => {
+    const { modelOption } = await import('./claude.js');
+
+    expect(modelOption({ value: 'claude-plain', displayName: 'Plain', description: 'No effort levels' })).toEqual({
+      id: 'claude-plain',
+      name: 'Plain',
+      description: 'No effort levels',
+      efforts: [],
+    });
+    expect(
+      modelOption({ value: 'claude-off', displayName: 'Off', description: 'Effort off', supportsEffort: false, supportedEffortLevels: ['low'] }).efforts,
+    ).toEqual([]);
   });
 });

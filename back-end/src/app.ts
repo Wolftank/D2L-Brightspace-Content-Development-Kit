@@ -12,6 +12,7 @@ import { healthRouter } from './routes/health.js';
 import { meRouter } from './routes/me.js';
 import { messagesRouter } from './routes/messages.js';
 import { projectsRouter } from './routes/projects.js';
+import { settingsRouter } from './routes/settings.js';
 import { turnsRouter } from './routes/turns.js';
 import { requestLog } from './request-log.js';
 
@@ -29,6 +30,7 @@ export function createApp(deps: Deps): Express {
   app.use('/api', healthRouter());
   app.use('/api', meRouter(deps));
   app.use('/api', agentRouter(deps));
+  app.use('/api', settingsRouter(deps));
   app.use('/api', projectsRouter(deps));
   app.use('/api', filesRouter(deps));
   app.use('/api', messagesRouter(deps));

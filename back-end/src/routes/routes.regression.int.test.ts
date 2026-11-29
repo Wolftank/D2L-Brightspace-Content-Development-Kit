@@ -19,7 +19,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps } from '../test/deps.js';
+import { defaultSettings, fakeDeps } from '../test/deps.js';
 import { KIT_DIR } from '../kit.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner } from '../pipeline/runner.js';
@@ -193,6 +193,8 @@ describe('R8 regression: project, message and build routes', () => {
       workspaces,
       builds,
       suggestions: createSuggestionStore(),
+      projects: projectsRepo,
+      settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
     });
     deps = fakeDeps({

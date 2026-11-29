@@ -1,5 +1,6 @@
 import type { User } from '../db/schema.js';
 import type { Deps } from '../deps.js';
+import type { RunnerDeps } from '../pipeline/runner.js';
 import type { TurnServiceDeps } from '../services/turns.js';
 
 function unused(): never {
@@ -11,6 +12,9 @@ export const FAKE_USER: User = { id: 'user-1', displayName: 'Test Instructor', e
 
 /** A runner that never runs a turn, for a turn service whose turns the test only queues. */
 export const idleRunner: TurnServiceDeps['runner'] = { executeTurn: async () => {}, cancel: () => {} };
+
+/** Settings for a runner whose turns all run on Claude's default model with its default effort. */
+export const defaultSettings: RunnerDeps['settings'] = { get: () => ({ model: 'claude-sonnet-5-5', effort: null }) };
 
 /**
  * A complete `Deps` for tests of the app: `FAKE_USER`, a signed-in agent, the
@@ -26,6 +30,7 @@ export function fakeDeps(used: Partial<Deps> = {}): Deps {
     messages: { list: unused },
     builds: { get: unused, download: unused, previewFile: unused },
     events: { append: unused, after: unused, subscribe: unused },
+    settings: { withModels: unused, update: unused },
     files: { upload: unused, list: unused },
     driver: { name: 'claude', probe: async () => ({ ok: true }), signIn: () => {} },
     preview: { origin: 'http://preview.localhost:3000', appOrigin: 'http://127.0.0.1:5173' },

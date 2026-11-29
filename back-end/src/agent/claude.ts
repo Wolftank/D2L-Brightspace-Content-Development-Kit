@@ -7,10 +7,10 @@ import {
   createSdkMcpServer,
   query,
   tool,
-  type EffortLevel,
   type HookCallback,
   type HookJSONOutput,
   type McpSdkServerConfigWithInstance,
+  type ModelInfo,
   type Options,
   type Query,
   type SDKAssistantMessageError,
@@ -18,6 +18,7 @@ import {
   type SDKPermissionDeniedMessage,
   type SDKResultMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentSettings, ModelOption } from '@cdk/contract';
 import { Allow, parse as parsePartialJson } from 'partial-json';
 import type {
   AgentDriver,
@@ -98,10 +99,33 @@ export const AGENT_SETTINGS_ENV: Record<string, string> = {
 };
 
 /**
- * The plugins built into the Claude CLI. Each loads, on by default, whenever a
- * server-side feature flag for the signed-in account makes it available.
+ * The plugins built into the Claude CLI that the workspace settings turn off,
+ * as CLI 2.1.332 names them. Each loads, on by default, whenever a server-side
+ * feature flag for the signed-in account makes it available.
  */
-export const BUILT_IN_PLUGINS = ['sec-default', 'agents-md', 'plugin-authoring', 'tips', 'diff', 'claude-test'];
+export const BUILT_IN_PLUGINS = [
+  'cc-plugin-agents-md',
+  'cc-plugin-claude-test',
+  'cc-plugin-diff',
+  'cc-plugin-easel',
+  'cc-plugin-hipaa-default',
+  'cc-plugin-mermaid',
+  'cc-plugin-mods-guide',
+  'cc-plugin-plugin-authoring',
+  'cc-plugin-promos',
+  'cc-plugin-responsive-mode',
+  'cc-plugin-telemetry',
+  'cc-plugin-tips',
+  'cc-plugin-you-should-know',
+];
+
+/**
+ * The plugins built into the Claude CLI that only trusted settings can turn
+ * off, so the workspace settings cannot. Each only refuses tool calls: privacy
+ * refuses one that sends the account's email address, and sec-default guards
+ * the CLI's own settings and hooks.
+ */
+export const ALWAYS_ON_PLUGINS = ['cc-plugin-privacy', 'cc-plugin-sec-default'];
 
 /**
  * The workspace's `.claude/settings.json`: reads and searches allowed inside
@@ -182,14 +206,16 @@ export interface AllowedCapabilities {
   tools: string[];
   skills: string[];
   mcpServers: string[];
+  plugins: string[];
 }
 
-/** The tools, skills, and MCP servers a session for `req` may load. */
+/** The tools, skills, MCP servers, and plugins a session for `req` may load. */
 export function allowedCapabilities(req: Pick<SessionRequest, 'tools' | 'skills'>): AllowedCapabilities {
   return {
     tools: [...BUILT_IN_TOOLS, ...qualifiedToolNames(req.tools)],
     skills: req.skills,
     mcpServers: [req.tools.name],
+    plugins: ALWAYS_ON_PLUGINS,
   };
 }
 
@@ -212,7 +238,7 @@ export interface LoadedCapabilities {
  * Returns:
  *   One line per kind of difference, such as "unexpected tools: WebFetch";
  *   empty when the session loaded exactly its allowed tools, every allowed
- *   skill, no other MCP server, no subagent, and no plugin.
+ *   skill, no other MCP server, no subagent, and no plugin but `ALWAYS_ON_PLUGINS`.
  */
 export function capabilityDifferences(loaded: LoadedCapabilities, allowed: AllowedCapabilities): string[] {
   return [
@@ -221,7 +247,7 @@ export function capabilityDifferences(loaded: LoadedCapabilities, allowed: Allow
     listing('missing skills', without(allowed.skills, loaded.skills)),
     listing('unexpected MCP servers', without(loaded.mcp_servers.map((server) => server.name), allowed.mcpServers)),
     listing('unexpected subagents', loaded.agents ?? []),
-    listing('unexpected plugins', loaded.plugins.map((plugin) => plugin.name)),
+    listing('unexpected plugins', without(loaded.plugins.map((plugin) => plugin.name), allowed.plugins)),
   ].filter((line) => line !== '');
 }
 
@@ -648,21 +674,10 @@ export async function* mapClaudeStream(
   }
 }
 
-/** The model Claude runs with when no model is set. */
+/** The model Claude runs with until the instructor chooses one. */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
-/** The model and reasoning effort Claude runs with. An omitted model is `DEFAULT_MODEL`; an omitted effort keeps Claude's default. */
-export interface ClaudeSettings {
-  model?: string;
-  effort?: EffortLevel;
-}
-
-/** The query options for a model and effort, leaving out an unset effort. */
-function modelOptions({ model = DEFAULT_MODEL, effort }: ClaudeSettings): Pick<Options, 'model' | 'effort'> {
-  return { model, ...(effort ? { effort } : {}) };
-}
-
-function createClaudeSession(req: SessionRequest, settings: ClaudeSettings): AgentSession {
+function createClaudeSession(req: SessionRequest): AgentSession {
   let sessionId = req.sessionId;
   const toolNames = qualifiedToolNames(req.tools);
   const toolSummaries = new Map(req.tools.tools.map((def, i) => [toolNames[i]!, def.summary]));
@@ -672,7 +687,7 @@ function createClaudeSession(req: SessionRequest, settings: ClaudeSettings): Age
       return sessionId;
     },
 
-    send(input: TurnInput, limits: TurnLimits, signal: AbortSignal): AgentTurn {
+    send(input: TurnInput, settings: AgentSettings, limits: TurnLimits, signal: AbortSignal): AgentTurn {
       const controller = new AbortController();
       if (signal.aborted) controller.abort();
 
@@ -692,7 +707,8 @@ function createClaudeSession(req: SessionRequest, settings: ClaudeSettings): Age
         maxBudgetUsd: limits.maxBudgetUsd,
         includePartialMessages: true,
         allowedTools: buildAllowedTools(toolNames),
-        ...modelOptions(settings),
+        model: settings.model,
+        ...(settings.effort ? { effort: settings.effort } : {}),
         abortController: controller,
       };
 
@@ -782,8 +798,42 @@ function probeClaude(): Promise<ProbeResult> {
   });
 }
 
-export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDriver {
+/** How long Claude Code may take to list its models. */
+const MODELS_TIMEOUT_MS = 15_000;
+
+/** A model as Claude Code lists it, in the API's terms. A model without effort support runs only the default effort. */
+export function modelOption(info: ModelInfo): ModelOption {
+  return {
+    id: info.value,
+    ...(info.resolvedModel ? { resolvesTo: info.resolvedModel } : {}),
+    name: info.displayName,
+    description: info.description,
+    efforts: info.supportsEffort ? (info.supportedEffortLevels ?? []) : [],
+  };
+}
+
+/** A prompt that never sends a message, so the query starts Claude Code without a request to Claude. */
+const NO_PROMPT: AsyncIterable<never> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
+
+/** Reads the signed-in account's models from Claude Code, starting it with the agent's environment and sending no prompt. */
+async function listClaudeModels(): Promise<ModelOption[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Claude Code did not list its models within ${MODELS_TIMEOUT_MS} ms`)), MODELS_TIMEOUT_MS);
+  });
+  const stream = query({ prompt: NO_PROMPT, options: { env: agentEnv(), settingSources: [], tools: [] } });
+  try {
+    return (await Promise.race([stream.supportedModels(), timedOut])).map(modelOption);
+  } finally {
+    clearTimeout(timer);
+    stream.close();
+  }
+}
+
+export function createClaudeAgentDriver(): AgentDriver {
   let signIn: ChildProcess | undefined;
+  /** The signed-in account's models, kept until a sign-in ends. */
+  let models: ModelOption[] | undefined;
 
   function endSignIn(): void {
     signIn?.kill();
@@ -792,6 +842,20 @@ export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDri
 
   return {
     name: 'claude',
+
+    defaultModel: DEFAULT_MODEL,
+
+    async models() {
+      if (models) return models;
+      try {
+        if (!(await probeClaude()).ok) return [];
+        models = await listClaudeModels();
+        return models;
+      } catch (err) {
+        log.warn({ err }, 'Claude models could not be listed');
+        return [];
+      }
+    },
 
     async probe(): Promise<ProbeResult> {
       try {
@@ -805,7 +869,10 @@ export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDri
       endSignIn();
       const child = spawn(claudeExecutable(), ['auth', 'login', '--claudeai'], { env: agentEnv(), stdio: 'ignore', windowsHide: true });
       child.on('error', (err) => log.error({ err }, 'Claude sign-in could not start'));
-      child.on('exit', (code) => log.info({ code }, 'Claude sign-in ended'));
+      child.on('exit', (code) => {
+        models = undefined;
+        log.info({ code }, 'Claude sign-in ended');
+      });
       signIn = child;
     },
 
@@ -816,7 +883,7 @@ export function createClaudeAgentDriver(settings: ClaudeSettings = {}): AgentDri
       // sessionId: that's how an agent switch or a skill fix reaches a
       // project already in progress.
       await writeWorkspaceFiles(req);
-      return createClaudeSession(req, settings);
+      return createClaudeSession(req);
     },
   };
 }

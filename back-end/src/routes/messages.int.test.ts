@@ -10,7 +10,7 @@ import { messages as messagesTable, turns as turnsTable, users as usersTable, ty
 import { testDb } from '../db/test-db.js';
 import { createTurnsRepo, type TurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
-import { fakeDeps, idleRunner } from '../test/deps.js';
+import { defaultSettings, fakeDeps, idleRunner } from '../test/deps.js';
 import { WorkspaceMissing } from '../errors.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner, type RunnerDeps } from '../pipeline/runner.js';
@@ -61,6 +61,8 @@ describe('POST /api/projects/:projectId/messages', () => {
         },
       },
       builds: { create: unused, latest: unused },
+      projects: projectsRepo,
+      settings: defaultSettings,
     } as unknown as RunnerDeps;
     return createRunner(deps);
   }

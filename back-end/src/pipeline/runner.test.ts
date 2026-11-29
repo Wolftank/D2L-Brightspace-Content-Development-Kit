@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, AgentSession, TurnResult } from '../agent/AgentDriver.js';
 import type { CreateMessageInput } from '../db/messages.js';
-import type { Event, File, Message, Turn } from '../db/schema.js';
+import type { Event, File, Message, Project, Turn } from '../db/schema.js';
 import type { FinishTurnInput } from '../db/turns.js';
 import { WorkspaceMissing } from '../errors.js';
 import type { Build as ApiBuild, BuildSuggestion } from '@cdk/contract';
@@ -22,6 +22,8 @@ const INSTRUCTOR_MESSAGE: Message = {
 };
 
 const TURN_LIMITS = { maxSteps: 60, maxBudgetUsd: 10 };
+
+const SETTINGS = { model: 'claude-sonnet-5-5', effort: 'high' as const };
 
 const COMPLETED: TurnResult = {
   status: 'completed',
@@ -66,7 +68,7 @@ function scriptedSession(events: AgentEvent[], result: TurnResult | Promise<Turn
   const signals: AbortSignal[] = [];
   const session = {
     sessionId: null,
-    send: vi.fn((_input, _limits, signal: AbortSignal) => {
+    send: vi.fn((_input, _settings, _limits, signal: AbortSignal) => {
       signals.push(signal);
       return {
         events: (async function* () {
@@ -141,6 +143,12 @@ function setup(options: { session?: AgentSession; hashes?: string[]; suggestions
       create: vi.fn(async (projectId: string, turnId?: string, _suggestions?: BuildSuggestion[]) => ({ projectId, turnId, status: 'ready' }) as ApiBuild),
     },
     suggestions: options.suggestions ?? createSuggestionStore(),
+    projects: {
+      getById: vi.fn((id: string) => (id === 'project-1' ? { id, ownerId: 'user-1' } as Project : undefined)),
+    },
+    settings: {
+      get: vi.fn((_userId: string) => SETTINGS),
+    },
     turnLimits: TURN_LIMITS,
   } satisfies RunnerDeps;
 
@@ -180,9 +188,11 @@ describe('runner', () => {
     ]);
     expect(session.send).toHaveBeenCalledWith(
       { text: 'Build a self-check on mitosis', attachments: [] },
+      SETTINGS,
       TURN_LIMITS,
       expect.any(AbortSignal),
     );
+    expect(deps.settings.get).toHaveBeenCalledWith('user-1');
 
     const replyId = replies[0]!.id;
     expect(payloadsOf('turn.started')).toEqual([{ turnId: 'turn-1', startedAt: 2 }]);
@@ -629,6 +639,7 @@ describe('attachments', () => {
           { path: join(filesDir, 'file-image.png'), name: 'diagram.png', mime: 'image/png' },
         ],
       },
+      SETTINGS,
       TURN_LIMITS,
       expect.any(AbortSignal),
     );

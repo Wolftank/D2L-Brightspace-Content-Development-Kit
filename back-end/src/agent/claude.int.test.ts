@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookCallback, PreToolUseHookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentSettings } from '@cdk/contract';
 import type { AgentEvent, SessionRequest, ToolResult, TurnResult } from './AgentDriver.js';
+
+/** Claude's default model with its default effort. */
+const DEFAULT_SETTINGS: AgentSettings = { model: 'claude-sonnet-5-5', effort: null };
 
 const RESULT = {
   type: 'result',
@@ -64,10 +68,10 @@ describe('Claude turns', () => {
     };
   }
 
-  async function runTurn(settings: object = {}): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
+  async function runTurn(settings: AgentSettings = DEFAULT_SETTINGS): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
     const { createClaudeAgentDriver } = await import('./claude.js');
-    const session = await createClaudeAgentDriver(settings).open(request());
-    const turn = session.send({ text: 'Hi', attachments: [] }, {}, new AbortController().signal);
+    const session = await createClaudeAgentDriver().open(request());
+    const turn = session.send({ text: 'Hi', attachments: [] }, settings, {}, new AbortController().signal);
     for await (const event of turn.events) void event;
     return { options: calls[0]!.options, result: await turn.result };
   }
@@ -101,13 +105,13 @@ describe('Claude turns', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it('runs a turn with the configured model and effort', async () => {
-    const { options } = await runTurn({ model: 'claude-sonnet-5', effort: 'medium' });
+  it('runs a turn on the model and effort it is sent with', async () => {
+    const { options } = await runTurn({ model: 'opus', effort: 'xhigh' });
 
-    expect(options).toMatchObject({ model: 'claude-sonnet-5', effort: 'medium' });
+    expect(options).toMatchObject({ model: 'opus', effort: 'xhigh' });
   });
 
-  it("runs the default model, and leaves effort to Claude's default, when neither is set", async () => {
+  it("leaves effort to Claude's default when the settings' effort is null", async () => {
     const { options } = await runTurn();
 
     expect(options).toMatchObject({ model: 'claude-sonnet-5-5' });
@@ -275,7 +279,7 @@ describe('Claude turns, cancelled', () => {
       skills: [],
       tools: { name: 'cdk', tools: [] },
     });
-    const turn = session.send({ text: 'Write a long essay', attachments: [] }, {}, signal);
+    const turn = session.send({ text: 'Write a long essay', attachments: [] }, DEFAULT_SETTINGS, {}, signal);
     const drained = (async () => {
       for await (const event of turn.events) void event;
     })();
@@ -407,6 +411,78 @@ describe('Claude sign-in', () => {
     driver.endSignIn();
     expect(started[1]!.kill).toHaveBeenCalledOnce();
   });
+});
+
+describe('Claude models', () => {
+  let configDir: string;
+
+  beforeEach(async () => {
+    configDir = await fs.mkdtemp(join(tmpdir(), 'cdk-claude-config-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    vi.stubEnv('ANTHROPIC_API_KEY', undefined);
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', undefined);
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    vi.doUnmock('@anthropic-ai/claude-agent-sdk');
+    vi.doUnmock('node:child_process');
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    await fs.rm(configDir, { recursive: true, force: true });
+  });
+
+  it('lists no models while the packaged Claude Code is signed out', async () => {
+    const { createClaudeAgentDriver } = await import('./claude.js');
+
+    expect(await createClaudeAgentDriver().models()).toEqual([]);
+  }, 30_000);
+
+  it("lists the packaged Claude Code's models when signed in, with the default model as an alias's full id", async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-not-a-real-key');
+    const { createClaudeAgentDriver, DEFAULT_MODEL } = await import('./claude.js');
+    const { findModel } = await import('../services/settings.js');
+
+    const models = await createClaudeAgentDriver().models();
+
+    expect(models.length).toBeGreaterThan(0);
+    expect(findModel(models, DEFAULT_MODEL)).toMatchObject({ id: 'sonnet', resolvesTo: DEFAULT_MODEL, efforts: expect.arrayContaining(['low', 'high']) });
+  }, 60_000);
+
+  it('lists the models once, and again after a sign-in ends', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-not-a-real-key');
+    const listed: string[] = [];
+    vi.doMock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>()),
+      query: () => ({
+        supportedModels: async () => {
+          listed.push('listed');
+          return [{ value: `model-${listed.length}`, displayName: 'Model', description: 'A model' }];
+        },
+        close: () => {},
+      }),
+    }));
+    let endSignIn!: () => void;
+    vi.doMock('node:child_process', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:child_process')>()),
+      spawn: () => ({
+        kill: vi.fn(),
+        on: (event: string, listener: () => void) => {
+          if (event === 'exit') endSignIn = listener;
+        },
+      }),
+    }));
+    const { createClaudeAgentDriver } = await import('./claude.js');
+    const driver = createClaudeAgentDriver();
+
+    expect((await driver.models())[0]!.id).toBe('model-1');
+    expect((await driver.models())[0]!.id).toBe('model-1');
+    driver.signIn();
+    endSignIn();
+
+    expect((await driver.models())[0]!.id).toBe('model-2');
+    expect(listed).toHaveLength(2);
+  }, 30_000);
 });
 
 describe('confineToWorkspace', () => {

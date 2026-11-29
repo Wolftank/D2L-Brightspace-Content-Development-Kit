@@ -242,6 +242,45 @@ export interface MeResponse {
   agent: { name: string; ok: boolean; detail?: string };
 }
 
+/** How much reasoning effort the agent spends on a request. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** The instructor's model and effort, which each of their requests runs on from the next one. */
+export interface AgentSettings {
+  /** A model's `id`, or the full model id a model `resolvesTo`. */
+  model: string;
+  /** Null runs the agent's default effort. */
+  effort: Effort | null;
+}
+
+/** A model the instructor's agent account can use. */
+export interface ModelOption {
+  /** What `AgentSettings.model` is set to when the instructor picks this model. */
+  id: string;
+  /** The full model id that `id` stands for, when `id` is an alias such as `sonnet`. */
+  resolvesTo?: string;
+  name: string;
+  description: string;
+  /** The effort levels it supports. Empty when it runs only the agent's default effort. */
+  efforts: Effort[];
+}
+
+/** The instructor's settings and the models to choose from. `models` is empty when the agent can't list them, such as while signed out. */
+export interface SettingsResponse {
+  settings: AgentSettings;
+  models: ModelOption[];
+}
+
+/** Changes the instructor's settings. An omitted field keeps its value. */
+export interface UpdateSettingsRequest {
+  model?: string;
+  effort?: Effort | null;
+}
+
+export interface UpdateSettingsResponse {
+  settings: AgentSettings;
+}
+
 /** Creates a project. An omitted avenue lets CDK pick the format. */
 export interface CreateProjectRequest {
   title: string;
