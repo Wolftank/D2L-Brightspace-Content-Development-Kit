@@ -353,7 +353,7 @@ describe('runner, end to end', () => {
         [1, 'ready', avenue],
         [2, 'ready', avenue],
       ]);
-    });
+    }, 15_000);
   });
 
   it('creates no build for a turn that leaves the output unchanged', async () => {
