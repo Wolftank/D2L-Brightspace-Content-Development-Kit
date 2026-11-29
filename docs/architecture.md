@@ -91,7 +91,7 @@ GET   /api/settings   → { settings: { model, effort }, models }
 PATCH /api/settings   { model?, effort? } → { settings }
 ```
 
-`models` lists the models the instructor's agent account can use, as the agent reports them, each `{ id, resolvesTo?, name, description, efforts }`. `id` is what `settings.model` is set to when the instructor picks the model, and `resolvesTo` is the full model id an alias such as `sonnet` stands for. `efforts` is the effort levels it supports, `low`, `medium`, `high`, `xhigh`, or `max`, and is empty for a model that runs only the agent's default effort. When the agent can't list its models, `models` is empty and the settings still load.
+`models` lists the models the instructor's agent account can use, as the agent reports them, each `{ id, resolvesTo?, name, description, efforts }`. `id` is what `settings.model` is set to when the instructor picks the model, and `resolvesTo` is the full model id an alias such as `sonnet` stands for. `efforts` is the effort levels it supports, `low`, `medium`, `high`, `xhigh`, or `max`, and is empty for a model that runs only the agent's default effort. When the agent can't list its models, such as while it is signed out, `models` is empty and the settings still load. Listing them makes no request to the agent's provider; the back end keeps the list until a sign-in from the app ends.
 
 `settings.model` is the agent's default model, `claude-sonnet-5-5` for Claude, until the instructor chooses one. `settings.effort` is null for the agent's default effort, which sends no effort to the agent. The settings are stored per instructor, so they survive a restart.
 

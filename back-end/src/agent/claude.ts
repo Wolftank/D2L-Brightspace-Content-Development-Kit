@@ -10,6 +10,7 @@ import {
   type HookCallback,
   type HookJSONOutput,
   type McpSdkServerConfigWithInstance,
+  type ModelInfo,
   type Options,
   type Query,
   type SDKAssistantMessageError,
@@ -17,7 +18,7 @@ import {
   type SDKPermissionDeniedMessage,
   type SDKResultMessage,
 } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentSettings } from '@cdk/contract';
+import type { AgentSettings, ModelOption } from '@cdk/contract';
 import { Allow, parse as parsePartialJson } from 'partial-json';
 import type {
   AgentDriver,
@@ -772,8 +773,42 @@ function probeClaude(): Promise<ProbeResult> {
   });
 }
 
+/** How long Claude Code may take to list its models. */
+const MODELS_TIMEOUT_MS = 15_000;
+
+/** A model as Claude Code lists it, in the API's terms. A model without effort support runs only the default effort. */
+export function modelOption(info: ModelInfo): ModelOption {
+  return {
+    id: info.value,
+    ...(info.resolvedModel ? { resolvesTo: info.resolvedModel } : {}),
+    name: info.displayName,
+    description: info.description,
+    efforts: info.supportsEffort ? (info.supportedEffortLevels ?? []) : [],
+  };
+}
+
+/** A prompt that never sends a message, so the query starts Claude Code without a request to Claude. */
+const NO_PROMPT: AsyncIterable<never> = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
+
+/** Reads the signed-in account's models from Claude Code, starting it with the agent's environment and sending no prompt. */
+async function listClaudeModels(): Promise<ModelOption[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`Claude Code did not list its models within ${MODELS_TIMEOUT_MS} ms`)), MODELS_TIMEOUT_MS);
+  });
+  const stream = query({ prompt: NO_PROMPT, options: { env: agentEnv(), settingSources: [], tools: [] } });
+  try {
+    return (await Promise.race([stream.supportedModels(), timedOut])).map(modelOption);
+  } finally {
+    clearTimeout(timer);
+    stream.close();
+  }
+}
+
 export function createClaudeAgentDriver(): AgentDriver {
   let signIn: ChildProcess | undefined;
+  /** The signed-in account's models, kept until a sign-in ends. */
+  let models: ModelOption[] | undefined;
 
   function endSignIn(): void {
     signIn?.kill();
@@ -786,7 +821,15 @@ export function createClaudeAgentDriver(): AgentDriver {
     defaultModel: DEFAULT_MODEL,
 
     async models() {
-      return [];
+      if (models) return models;
+      try {
+        if (!(await probeClaude()).ok) return [];
+        models = await listClaudeModels();
+        return models;
+      } catch (err) {
+        log.warn({ err }, 'Claude models could not be listed');
+        return [];
+      }
     },
 
     async probe(): Promise<ProbeResult> {
@@ -801,7 +844,10 @@ export function createClaudeAgentDriver(): AgentDriver {
       endSignIn();
       const child = spawn(claudeExecutable(), ['auth', 'login', '--claudeai'], { env: agentEnv(), stdio: 'ignore', windowsHide: true });
       child.on('error', (err) => log.error({ err }, 'Claude sign-in could not start'));
-      child.on('exit', (code) => log.info({ code }, 'Claude sign-in ended'));
+      child.on('exit', (code) => {
+        models = undefined;
+        log.info({ code }, 'Claude sign-in ended');
+      });
       signIn = child;
     },
 

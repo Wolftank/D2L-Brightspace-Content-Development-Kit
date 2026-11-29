@@ -676,3 +676,34 @@ describe('mapClaudeStream: cancellation', () => {
     });
   });
 });
+
+describe('modelOption', () => {
+  it('names a model by its alias, the model it resolves to, and the effort levels it supports', async () => {
+    const { modelOption } = await import('./claude.js');
+
+    expect(
+      modelOption({
+        value: 'sonnet',
+        resolvedModel: 'claude-sonnet-5-5',
+        displayName: 'Sonnet',
+        description: 'Sonnet 5.5 · Efficient for routine tasks',
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high'],
+      }),
+    ).toEqual({ id: 'sonnet', resolvesTo: 'claude-sonnet-5-5', name: 'Sonnet', description: 'Sonnet 5.5 · Efficient for routine tasks', efforts: ['low', 'medium', 'high'] });
+  });
+
+  it('gives a model without effort support only the default effort', async () => {
+    const { modelOption } = await import('./claude.js');
+
+    expect(modelOption({ value: 'claude-plain', displayName: 'Plain', description: 'No effort levels' })).toEqual({
+      id: 'claude-plain',
+      name: 'Plain',
+      description: 'No effort levels',
+      efforts: [],
+    });
+    expect(
+      modelOption({ value: 'claude-off', displayName: 'Off', description: 'Effort off', supportsEffort: false, supportedEffortLevels: ['low'] }).efforts,
+    ).toEqual([]);
+  });
+});
