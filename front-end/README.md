@@ -25,8 +25,6 @@ Opening a saved project fetches its metadata and uses the existing server histor
 
 Automated coverage includes empty startup, list metadata and keyboard navigation, narrow layouts, axe checks, fresh browser sessions, follow-up builds on the real back end with its scripted agent, and a packaged Windows close/relaunch/continue test. Manual NVDA reading remains a separate check.
 
-List screenshots with scripted metadata: [desktop](docs/f16/projects-desktop.png) and [phone](docs/f16/projects-phone.png).
-
 `npm run dev` proxies to the real back end at port 3000. The real back end and stub provide the message-history route; configure the separate preview origin for interactive build previews:
 
 - `GET /api/projects/:id/messages` returns `{ items, nextCursor? }`, oldest first. Instructor messages include a `turn` with its status and plain-language error, when present. The app follows every page and merges messages by ID.
