@@ -150,5 +150,26 @@ describe('R5 regression: database', () => {
 
     expect(createBuildsRepo(open(path)).get('build-1')?.suggestions).toEqual([]);
   });
+
+  it('gives build events stored before suggestions existed an empty list in place of pedagogy, leaving other events as they were', () => {
+    const path = join(dataDir, 'cdk.db');
+    const existing = createWithMigrations(path, JOURNAL.entries.findIndex((entry) => entry.tag === '0004_broken_may_parker'));
+    existing.prepare("INSERT INTO users (id, display_name) VALUES ('user-1', 'Instructor')").run();
+    existing
+      .prepare("INSERT INTO projects (id, owner_id, title, created_at, updated_at) VALUES ('project-1', 'user-1', 'Cell division practice', 1, 1)")
+      .run();
+    const oldBuild = { id: 'build-1', projectId: 'project-1', version: 1, status: 'ready', avenue: 'scorm', qa: { passed: true, findings: [] }, error: null, outputHash: 'hash', turnId: 'turn-1', createdAt: 1 };
+    const insert = existing.prepare("INSERT INTO events (project_id, turn_id, kind, payload, ts) VALUES ('project-1', 'turn-1', ?, ?, 1)");
+    insert.run('build.created', JSON.stringify({ build: { ...oldBuild, status: 'checking', qa: null, pedagogy: null } }));
+    insert.run('build.updated', JSON.stringify({ build: { ...oldBuild, pedagogy: null } }));
+    insert.run('turn.completed', JSON.stringify({ turnId: 'turn-1' }));
+    existing.close();
+
+    expect(createEventsRepo(open(path)).listAfter('project-1', 0).map(({ kind, payload }) => ({ kind, payload }))).toEqual([
+      { kind: 'build.created', payload: { build: { ...oldBuild, status: 'checking', qa: null, suggestions: [] } } },
+      { kind: 'build.updated', payload: { build: { ...oldBuild, suggestions: [] } } },
+      { kind: 'turn.completed', payload: { turnId: 'turn-1' } },
+    ]);
+  });
 });
  
