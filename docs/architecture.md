@@ -475,7 +475,7 @@ How `back-end/src` is laid out, so that each concern above has exactly one home.
 |---|---|
 | `src/routes/` | HTTP only: parse, validate (zod), call one service, shape the response |
 | `src/preview/` | The preview origin's routes, chosen by `Host`: the emulator player and the files of ready builds |
-| `src/services/` | Projects, turns, builds, deployments, and the workspace service. Receives plain arguments, never `req`/`res` |
+| `src/services/` | Projects, turns, builds, deployments, settings, and the workspace service. Receives plain arguments, never `req`/`res` |
 | `src/pipeline/` | The runner, the session service, and the event service |
 | `src/agent/` | `AgentDriver` and the drivers |
 | `src/tools/` | The `cdk` tool handlers, plus the in-process and stdio adapters |

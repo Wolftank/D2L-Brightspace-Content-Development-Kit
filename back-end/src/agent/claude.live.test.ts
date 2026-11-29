@@ -2,7 +2,8 @@ import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentSettings, BuildableAvenue } from '@cdk/contract';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
 import { createFilesRepo } from '../db/files.js';
@@ -21,6 +22,33 @@ import { createCdkTools } from '../tools/index.js';
 import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
 import { renderProjectInstructions } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnResult } from './AgentDriver.js';
+
+/** Every message the agent's queries have sent, oldest first. */
+const received: SDKMessage[] = [];
+
+/** `stream`, recording each message it sends in `received`. */
+function recorded(stream: Query): Query {
+  const proxy: Query = new Proxy(stream, {
+    get(target, key) {
+      if (key === Symbol.asyncIterator) return () => proxy;
+      if (key === 'next') {
+        return async (...args: [] | [unknown]) => {
+          const step = await target.next(...args);
+          if (!step.done) received.push(step.value);
+          return step;
+        };
+      }
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  return proxy;
+}
+
+vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
+  const sdk = await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>();
+  return { ...sdk, query: (params: Parameters<typeof sdk.query>[0]) => recorded(sdk.query(params)) };
+});
 
 const driver = createClaudeAgentDriver();
 
@@ -150,6 +178,39 @@ describe('ClaudeAgentDriver, live SDK', () => {
     expect(result2.sessionId).toBe(result1.sessionId);
     expect(result2.text.toLowerCase()).toContain('teal');
   }, 90_000);
+
+  it('runs each turn of a resumed session on the model and effort it is sent with', async () => {
+    const turnOn = async (session: AgentSession, settings: AgentSettings) => {
+      const from = received.length;
+      const turn = session.send({ text: 'Reply with only the word ready.', attachments: [] }, settings, { maxSteps: 2, maxBudgetUsd: 0.5 }, new AbortController().signal);
+      await drain(turn.events);
+      const result = await turn.result;
+      const messages = received.slice(from);
+      const init = messages.find((message): message is SDKSystemMessage => message.type === 'system' && message.subtype === 'init')!;
+      const final = messages.find((message): message is SDKResultMessage => message.type === 'result')!;
+      const replyModels = [
+        ...new Set(messages.filter((message): message is SDKAssistantMessage => message.type === 'assistant').map((message) => message.message.model)),
+      ];
+      console.log(
+        `${settings.model}, effort ${settings.effort}: init model ${init.model}, init effort ${init.effort}, ` +
+          `replies from ${replyModels.join(', ')}, usage on ${Object.keys(final.modelUsage).join(', ')}, $${final.total_cost_usd}`,
+      );
+      return { result, init, replyModels };
+    };
+
+    const first = await turnOn(await driver.open(baseRequest(workspaceDir, skillsDir)), SETTINGS);
+    expect(first.result.status).toBe('completed');
+    expect(first.init.model).toBe(DEFAULT_MODEL);
+    expect(first.replyModels).toEqual([DEFAULT_MODEL]);
+
+    const reopened = await driver.open(baseRequest(workspaceDir, skillsDir, first.result.sessionId));
+    const second = await turnOn(reopened, { model: 'haiku', effort: 'low' });
+    expect(second.result.status).toBe('completed');
+    expect(second.result.sessionId).toBe(first.result.sessionId);
+    expect(second.init.model).toMatch(/^claude-haiku/);
+    expect(second.replyModels).toEqual([second.init.model]);
+    if (second.init.effort !== undefined) expect(second.init.effort).toBe('low');
+  }, 120_000);
 
   it('refuses a Write outside the workspace', async () => {
     // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:
