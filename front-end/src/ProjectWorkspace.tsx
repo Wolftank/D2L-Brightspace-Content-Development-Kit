@@ -15,6 +15,7 @@ import { readFailure } from './api/failure';
 import { BuildDownload } from './d2l/BuildDownload';
 import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
+import { TemplatePicker } from './templates/TemplatePicker';
 
 function messageText(message: Message) {
   return message.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -349,7 +350,11 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
           <AttachmentLabels items={attachments.map(({ id, file }) => ({ id, name: file.name }))} onRemove={removeAttachment} disabled={sending} />
           <textarea ref={messageBox} id="request-text" value={requestText} onChange={event => setRequestText(event.target.value)} placeholder={project ? 'Describe a change or ask a question…' : 'Create a ten-question practice quiz on cell division…'} rows={3} maxLength={20000} />
           <div className="composer-footer">
-            <AttachmentPicker disabled={sending} onAdd={addAttachments} />
+            <div className="composer-tools">
+              <AttachmentPicker disabled={sending} onAdd={addAttachments} />
+              {!hasMessages && <TemplatePicker disabled={sending || savingFormat} requestText={requestText}
+                onChoose={request => { setRequestText(request); messageBox.current?.focus(); }} />}
+            </div>
             {activeTurnId && <button className="stop-request" type="button" disabled={stopping} onClick={() => void stopRequest()}>{stopping ? 'Stopping…' : 'Stop request'}</button>}
             <button disabled={cannotSend} type="submit">{sending ? 'Sending…' : isBuilding ? 'Working…' : 'Send'}</button>
           </div>
