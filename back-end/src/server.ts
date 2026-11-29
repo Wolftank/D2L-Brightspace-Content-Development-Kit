@@ -49,6 +49,7 @@ function buildBackEnd(cfg: Config): BackEnd {
   const workspaces = createWorkspaceService({ dataDir: cfg.dataDir });
   const builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
   const driver = createAgentDriver(cfg.driver);
+  const settings = createSettingsService({ settings: createSettingsRepo(db), driver });
   const avenues = createAvenueService({ projects: projectsRepo, workspaces, turns: turnsRepo, events });
 
   const sessions = createSessionService({
@@ -65,12 +66,14 @@ function buildBackEnd(cfg: Config): BackEnd {
     sessions,
     workspaces,
     builds,
+    projects: projectsRepo,
+    settings,
     turnLimits: cfg.turnLimits,
   });
 
   const deps: Deps = {
     users: createUsersRepo(db),
-    settings: createSettingsService({ settings: createSettingsRepo(db), driver }),
+    settings,
     projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo }),
     avenues,
     turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner }),

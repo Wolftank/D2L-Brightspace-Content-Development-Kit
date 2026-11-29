@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookCallback, PreToolUseHookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentSettings } from '@cdk/contract';
 import type { AgentEvent, SessionRequest, ToolResult, TurnResult } from './AgentDriver.js';
+
+/** Claude's default model with its default effort. */
+const DEFAULT_SETTINGS: AgentSettings = { model: 'claude-sonnet-5-5', effort: null };
 
 const RESULT = {
   type: 'result',
@@ -64,10 +68,10 @@ describe('Claude turns', () => {
     };
   }
 
-  async function runTurn(): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
+  async function runTurn(settings: AgentSettings = DEFAULT_SETTINGS): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
     const { createClaudeAgentDriver } = await import('./claude.js');
     const session = await createClaudeAgentDriver().open(request());
-    const turn = session.send({ text: 'Hi', attachments: [] }, {}, new AbortController().signal);
+    const turn = session.send({ text: 'Hi', attachments: [] }, settings, {}, new AbortController().signal);
     for await (const event of turn.events) void event;
     return { options: calls[0]!.options, result: await turn.result };
   }
@@ -101,7 +105,13 @@ describe('Claude turns', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it("runs the default model, and leaves effort to Claude's default", async () => {
+  it('runs a turn on the model and effort it is sent with', async () => {
+    const { options } = await runTurn({ model: 'opus', effort: 'xhigh' });
+
+    expect(options).toMatchObject({ model: 'opus', effort: 'xhigh' });
+  });
+
+  it("leaves effort to Claude's default when the settings' effort is null", async () => {
     const { options } = await runTurn();
 
     expect(options).toMatchObject({ model: 'claude-sonnet-5-5' });
@@ -269,7 +279,7 @@ describe('Claude turns, cancelled', () => {
       skills: [],
       tools: { name: 'cdk', tools: [] },
     });
-    const turn = session.send({ text: 'Write a long essay', attachments: [] }, {}, signal);
+    const turn = session.send({ text: 'Write a long essay', attachments: [] }, DEFAULT_SETTINGS, {}, signal);
     const drained = (async () => {
       for await (const event of turn.events) void event;
     })();

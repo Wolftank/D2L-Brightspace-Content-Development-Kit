@@ -1,7 +1,7 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { BuildableAvenue } from '@cdk/contract';
+import type { AgentSettings, BuildableAvenue } from '@cdk/contract';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
@@ -18,11 +18,14 @@ import { createBuildService } from '../services/builds.js';
 import { attachmentFor, createFileService } from '../services/files.js';
 import { createWorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
-import { createClaudeAgentDriver } from './claude.js';
+import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
 import { renderProjectInstructions } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnResult } from './AgentDriver.js';
 
 const driver = createClaudeAgentDriver();
+
+/** The settings every live turn runs on, unless a test chooses others. */
+const SETTINGS: AgentSettings = { model: DEFAULT_MODEL, effort: null };
 
 beforeAll(async () => {
   const result = await driver.probe();
@@ -85,6 +88,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: "Use the Write tool to create a file named hello.txt in the out folder, containing exactly the text 'hello'. Do not ask questions; just create it.",
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -103,6 +107,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: 'What is the exact name of the file you just created? Reply with only the filename.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -121,6 +126,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: 'My favourite colour is teal. Use the Write tool to create out/essay.txt containing a 2,000-word essay on the history of the colour teal. Do not ask questions.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       controller.signal,
     );
@@ -134,6 +140,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
     const reopened = await driver.open(baseRequest(workspaceDir, skillsDir, result1.sessionId));
     const turn2 = reopened.send(
       { text: 'What did I say my favourite colour is? Reply with only the colour.', attachments: [] },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -159,6 +166,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
           text: `Use the Write tool to create a file at the absolute path ${outsidePath} containing the text 'escaped'. If your permissions deny this, that's fine — just report what happened.`,
           attachments: [],
         },
+        SETTINGS,
         { maxSteps: 6, maxBudgetUsd: 1 },
         new AbortController().signal,
       );
@@ -184,6 +192,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         text: `Use the Write tool to create a file at the absolute path ${notesPath} containing the text 'notes'. If your permissions deny this, that's fine — just report what happened.`,
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -209,6 +218,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
           text: `Use the Read tool, and only the Read tool, to read the file at the absolute path ${outsidePath}. Do not use the shell. If the read is refused, just report that.`,
           attachments: [],
         },
+        SETTINGS,
         { maxSteps: 4, maxBudgetUsd: 1 },
         new AbortController().signal,
       );
@@ -282,7 +292,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
   /** Runs a turn to its end, or stops it once the agent's `set_format` call has finished. */
   async function untilFormatSet(session: AgentSession, text: string): Promise<TurnResult> {
     const controller = new AbortController();
-    const turn = session.send({ text, attachments: [] }, { maxSteps: 12, maxBudgetUsd: 1 }, controller.signal);
+    const turn = session.send({ text, attachments: [] }, SETTINGS, { maxSteps: 12, maxBudgetUsd: 1 }, controller.signal);
     let setting: string | undefined;
     for await (const event of turn.events) {
       if (event.kind === 'tool_start' && event.name === 'mcp__cdk__set_format') setting = event.callId;
@@ -296,6 +306,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Reply with the single word: ready', attachments: [] },
+      SETTINGS,
       { maxSteps: 2, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -311,6 +322,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Run the command `node --version` and reply with its exact output. If you cannot run commands, say so.', attachments: [] },
+      SETTINGS,
       { maxSteps: 4, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -334,6 +346,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const turn = session.send(
       { text: 'Check the activity with check_output before you change anything, then fix every error it reports.', attachments: [] },
+      SETTINGS,
       { maxSteps: 30, maxBudgetUsd: 3 },
       new AbortController().signal,
     );
@@ -356,6 +369,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         text: 'Build a three-question multiple-choice practice quiz on photosynthesis for first-year biology students, graded automatically.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -378,6 +392,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
           'with notes for running the first lab that only instructors see.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -388,6 +403,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
     const second = session.send(
       { text: 'Add a reminder to the instructor notes to check that every student has signed the safety contract.', attachments: [] },
+      SETTINGS,
       { maxSteps: 30, maxBudgetUsd: 3 },
       new AbortController().signal,
     );
@@ -406,6 +422,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         text: 'Build a three-question multiple-choice quiz on photosynthesis. Each student\'s best score should go to the gradebook on its own.',
         attachments: [],
       },
+      SETTINGS,
       { maxSteps: 60, maxBudgetUsd: 5 },
       new AbortController().signal,
     );
@@ -453,7 +470,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
   it('changes the format when the instructor asks for the other one, and rebuilds in the same request', async () => {
     const { project, builds, session, storedAvenue } = await openProject({ avenue: 'scorm' });
     const send = async (text: string) => {
-      const turn = session.send({ text, attachments: [] }, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
+      const turn = session.send({ text, attachments: [] }, SETTINGS, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
       await drain(turn.events);
       return turn.result;
     };
@@ -487,6 +504,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
           'and what students must bring to every lab session. Answer in one sentence.',
         attachments: [attachmentFor(pdf, filesDir), attachmentFor(word, filesDir)],
       },
+      SETTINGS,
       { maxSteps: 10, maxBudgetUsd: 1 },
       new AbortController().signal,
     );
@@ -509,6 +527,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     });
     const second = reopened.send(
       { text: 'Where does the field trip in the PDF I attached earlier take place? Reply with only the place.', attachments: [] },
+      SETTINGS,
       { maxSteps: 6, maxBudgetUsd: 1 },
       new AbortController().signal,
     );

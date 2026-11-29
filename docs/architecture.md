@@ -102,6 +102,8 @@ PATCH /api/settings   { model?, effort? } → { settings }
 
 A change to the model alone keeps the effort, so it fails when the new model doesn't support that effort.
 
+A change applies from the instructor's next request in every project, including a project whose agent session is still open: the runner reads the project owner's settings when a turn starts and sends them with the turn, and the driver applies them to that turn alone. A running request finishes with the settings it started with.
+
 ### Projects and files
 
 Creating and managing projects, and the instructor's uploads into them.

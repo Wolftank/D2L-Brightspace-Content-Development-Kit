@@ -3,10 +3,10 @@ import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { BuildableAvenue } from '@cdk/contract';
+import type { AgentSettings, BuildableAvenue } from '@cdk/contract';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
-import { createScriptedAgentDriver } from './scripted.js';
+import { createScriptedAgentDriver, SCRIPTED_DEFAULT_MODEL } from './scripted.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec } from './AgentDriver.js';
 
 const execFileAsync = promisify(execFile);
@@ -35,8 +35,11 @@ function request(workspaceDir: string, sessionId: string | null = null, avenue: 
   return { workspaceDir, sessionId, instructions: '', skillsDir: '', skills: [], tools: projectTools(avenue) };
 }
 
+/** The settings every scripted turn runs on. */
+const SETTINGS: AgentSettings = { model: SCRIPTED_DEFAULT_MODEL, effort: null };
+
 async function play(session: AgentSession, text: string, signal = new AbortController().signal) {
-  const turn = session.send({ text, attachments: [] }, {}, signal);
+  const turn = session.send({ text, attachments: [] }, SETTINGS, {}, signal);
   const events: AgentEvent[] = [];
   for await (const event of turn.events) events.push(event);
   return { events, result: await turn.result };
@@ -133,7 +136,7 @@ describe('scripted agent driver', () => {
   it('goes silent during [long-step], and an abort cancels it', async () => {
     const session = await createScriptedAgentDriver().open(request(dir));
     const controller = new AbortController();
-    const turn = session.send({ text: 'Build slowly [long-step]', attachments: [] }, {}, controller.signal);
+    const turn = session.send({ text: 'Build slowly [long-step]', attachments: [] }, SETTINGS, {}, controller.signal);
     const events: AgentEvent[] = [];
     const drained = (async () => {
       for await (const event of turn.events) events.push(event);

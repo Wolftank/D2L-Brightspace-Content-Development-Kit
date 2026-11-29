@@ -77,7 +77,7 @@ What is logged:
 | `back-end starting`, with the app version, the data folder, and the settings, then `back-end stopping`, with what stopped it, and `back-end stopped` | |
 | `Request completed` for each response: method, path without the query, status, and duration | `reqId` |
 | `Unexpected error`, with the error and its stack, for each `internal_error` | `reqId` |
-| `Turn queued`, `Turn started`, `Turn cancel requested`, `Turn completed`, `Turn cancelled`, and `Turn failed` with its code and the technical detail the instructor never sees | `reqId` on `Turn queued` and `Turn cancel requested`, then `projectId` and `turnId` |
+| `Turn queued`, `Turn started` with the model and effort it runs on, `Turn cancel requested`, `Turn completed`, `Turn cancelled`, and `Turn failed` with its code and the technical detail the instructor never sees | `reqId` on `Turn queued` and `Turn cancel requested`, then `projectId` and `turnId` |
 | `Agent sign-in started`, and `Claude sign-in ended` with its exit code | `reqId` on the first |
 | `Build created` and `Build checked`, with the status, the QA result, and any error code, and `Build error` with the technical detail of a failed copy or QA gate run | `projectId`, `turnId`, and `buildId` |
 | `A CDK tool failed`, and `Agent process error output` for what the agent process writes to standard error | the tool, or the workspace |

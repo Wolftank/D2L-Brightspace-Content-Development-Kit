@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BuildableAvenue, ModelOption } from '@cdk/contract';
+import type { AgentSettings, BuildableAvenue, ModelOption } from '@cdk/contract';
 import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
 import { toolCategory } from './progress.js';
 import type {
@@ -320,7 +320,7 @@ function createScriptedSession(sessionId: string, workspaceDir: string, tools: T
       return sessionId;
     },
 
-    send(input: TurnInput, _limits: TurnLimits, signal: AbortSignal): AgentTurn {
+    send(input: TurnInput, _settings: AgentSettings, _limits: TurnLimits, signal: AbortSignal): AgentTurn {
       let resolveResult!: (result: TurnResult) => void;
       const result = new Promise<TurnResult>((resolve) => {
         resolveResult = resolve;

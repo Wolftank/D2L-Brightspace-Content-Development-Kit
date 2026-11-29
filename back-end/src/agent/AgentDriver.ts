@@ -1,4 +1,4 @@
-import type { ModelOption, ProgressCategory } from '@cdk/contract';
+import type { AgentSettings, ModelOption, ProgressCategory } from '@cdk/contract';
 import type { z, ZodRawShape } from 'zod';
 
 export type AgentName = 'claude' | 'copilot' | 'scripted';
@@ -81,8 +81,8 @@ export interface AgentSession {
    *  `close()`. */
   readonly sessionId: string | null;
 
-  /** Runs one turn. */
-  send(input: TurnInput, limits: TurnLimits, signal: AbortSignal): AgentTurn;
+  /** Runs one turn on the model and effort in `settings`, which may differ from the session's earlier turns. */
+  send(input: TurnInput, settings: AgentSettings, limits: TurnLimits, signal: AbortSignal): AgentTurn;
 
   /** Releases any process the session holds. */
   close(): Promise<void>;

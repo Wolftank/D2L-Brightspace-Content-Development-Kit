@@ -17,6 +17,7 @@ import {
   type SDKPermissionDeniedMessage,
   type SDKResultMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentSettings } from '@cdk/contract';
 import { Allow, parse as parsePartialJson } from 'partial-json';
 import type {
   AgentDriver,
@@ -660,7 +661,7 @@ function createClaudeSession(req: SessionRequest): AgentSession {
       return sessionId;
     },
 
-    send(input: TurnInput, limits: TurnLimits, signal: AbortSignal): AgentTurn {
+    send(input: TurnInput, settings: AgentSettings, limits: TurnLimits, signal: AbortSignal): AgentTurn {
       const controller = new AbortController();
       if (signal.aborted) controller.abort();
 
@@ -680,7 +681,8 @@ function createClaudeSession(req: SessionRequest): AgentSession {
         maxBudgetUsd: limits.maxBudgetUsd,
         includePartialMessages: true,
         allowedTools: buildAllowedTools(toolNames),
-        model: DEFAULT_MODEL,
+        model: settings.model,
+        ...(settings.effort ? { effort: settings.effort } : {}),
         abortController: controller,
       };
 
