@@ -24,7 +24,7 @@ describe('errors an instructor can see', () => {
     expect(nextSteps(TURN_ERRORS)).toEqual({
       agent_error: 'send_again',
       agent_signed_out: 'sign_in',
-      agent_billing: 'sign_in',
+      agent_billing: 'try_later',
       agent_busy: 'try_later',
       agent_unrestricted: 'try_later',
       max_steps_exceeded: 'smaller_request',
@@ -33,6 +33,7 @@ describe('errors an instructor can see', () => {
       driver_error: 'send_again',
       workspace_missing: 'new_project',
       interrupted: 'send_again',
+      time_limit_exceeded: 'smaller_request',
       internal_error: 'send_again',
     });
   });
@@ -44,10 +45,13 @@ describe('errors an instructor can see', () => {
       payload_too_large: 'smaller_request',
       not_found: 'new_project',
       build_not_found: 'send_again',
+      turn_not_found: 'send_again',
       turn_active: 'wait',
+      avenue_changing: 'wait',
       build_not_ready: 'try_later',
       build_failed: 'ask_for_fix',
       build_incomplete: 'send_again',
+      file_not_accepted: 'send_again',
       forbidden: 'try_later',
       internal_error: 'try_later',
     });

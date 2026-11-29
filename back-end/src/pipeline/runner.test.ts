@@ -1,7 +1,8 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, AgentSession, TurnResult } from '../agent/AgentDriver.js';
 import type { CreateMessageInput } from '../db/messages.js';
-import type { Event, Message, Turn } from '../db/schema.js';
+import type { Event, File, Message, Turn } from '../db/schema.js';
 import type { FinishTurnInput } from '../db/turns.js';
 import { WorkspaceMissing } from '../errors.js';
 import type { Build as ApiBuild } from '@cdk/contract';
@@ -81,6 +82,13 @@ function setup(options: { session?: AgentSession; hashes?: string[] } = {}) {
         finished.push({ id, input });
         return { ...turns.get(id)!, ...input };
       }),
+      cancelQueued: vi.fn((id: string): Turn | undefined => {
+        const turn = turns.get(id);
+        if (!turn || turn.status !== 'queued') return undefined;
+        const cancelled = { ...turn, status: 'cancelled' as const, finishedAt: 3 };
+        turns.set(id, cancelled);
+        return cancelled;
+      }),
       failActive: vi.fn((): Turn[] => []),
     },
     messages: {
@@ -101,11 +109,16 @@ function setup(options: { session?: AgentSession; hashes?: string[] } = {}) {
       release: vi.fn(),
       close: vi.fn(async () => {}),
     },
+    files: {
+      findInProject: vi.fn((_projectId: string, _ids: string[]): File[] => []),
+    },
     workspaces: {
       hashOutput: vi.fn(async () => hashes.shift() ?? 'after'),
+      pathFor: vi.fn((projectId: string) => `/data/projects/${projectId}/workspace`),
     },
     builds: {
       latest: vi.fn((): ApiBuild | undefined => undefined),
+      canBuild: vi.fn(async () => true),
       create: vi.fn(async (projectId: string, turnId?: string) => ({ projectId, turnId, status: 'ready' }) as ApiBuild),
     },
     turnLimits: TURN_LIMITS,
@@ -255,6 +268,15 @@ describe('runner', () => {
     expect(kinds()).toEqual(['turn.started', 'message.completed', 'turn.completed']);
   });
 
+  it('creates no build when the changed output cannot be built', async () => {
+    const { deps, runner } = setup({ hashes: ['before', 'after'] });
+    deps.builds.canBuild.mockResolvedValue(false);
+
+    await runner.executeTurn('turn-1');
+
+    expect(deps.builds.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['builds output an earlier turn left unbuilt', 'latest-build', ['same', 'same'], true],
     ['skips output that matches the latest build', 'after', ['before', 'after'], false],
@@ -364,6 +386,27 @@ describe('runner', () => {
     expect(finished[0]!.input.status).toBe('cancelled');
     expect(kinds()).toEqual(['turn.started', 'turn.cancelled']);
     expect(deps.sessions.close).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a turn whose session is still opening, so its agent starts already stopped', async () => {
+    const { session, signals } = scriptedSession([], { status: 'cancelled', sessionId: null, text: '' });
+    const { deps, runner, finished } = setup({ session });
+    let openSession!: (value: AgentSession) => void;
+    const opening = new Promise<void>((acquiring) => {
+      deps.sessions.acquire.mockImplementation(() => {
+        acquiring();
+        return new Promise((resolve) => (openSession = resolve));
+      });
+    });
+
+    const ended = runner.executeTurn('turn-1');
+    await opening;
+    runner.cancel('turn-1');
+    openSession(session);
+    await ended;
+
+    expect(signals[0]!.aborted).toBe(true);
+    expect(finished[0]!.input.status).toBe('cancelled');
   });
 
   it('fails with workspace_missing before acquiring a session when the workspace is gone', async () => {
@@ -477,6 +520,39 @@ describe('runner', () => {
     expect(logRecords).toContainEqual(expect.objectContaining({ level: 50, msg: 'Failed to run the turn', turnId: 'turn-1' }));
   });
 
+  it('fails a cancelled turn as time_limit_exceeded when the time limit fires', async () => {
+    vi.useFakeTimers();
+    const cancelled: TurnResult = { status: 'cancelled', sessionId: null, text: '', usage: { steps: 2 } };
+    const signals: AbortSignal[] = [];
+    const session: AgentSession = {
+      sessionId: null,
+      send: vi.fn((_input, _limits, signal: AbortSignal) => {
+        signals.push(signal);
+        return {
+          events: (async function* () {})(),
+          result: new Promise<TurnResult>((resolve) => {
+            signal.addEventListener('abort', () => resolve(cancelled), { once: true });
+          }),
+        };
+      }),
+      close: vi.fn(async () => {}),
+    };
+    const { deps } = setup({ session, hashes: ['same', 'same'] });
+    (deps as RunnerDeps).turnLimits = { ...TURN_LIMITS, maxTurnMinutes: 2 };
+    const runner2 = createRunner(deps);
+
+    const ended = runner2.executeTurn('turn-1');
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await ended;
+
+    expect(signals[0]!.aborted).toBe(true);
+    expect(deps.turns.finish).toHaveBeenCalledWith(
+      'turn-1',
+      expect.objectContaining({ status: 'failed', error: expect.objectContaining({ code: 'time_limit_exceeded' }) }),
+    );
+    vi.useRealTimers();
+  });
+
   it('fails every interrupted turn with code interrupted', () => {
     const { deps, runner, appended } = setup();
     const running = { ...queuedTurn('turn-2'), status: 'running' as const };
@@ -494,5 +570,46 @@ describe('runner', () => {
       { projectId: 'project-1', turnId: 'turn-1', kind: 'turn.failed', payload: { turnId: 'turn-1', error } },
       { projectId: 'project-1', turnId: 'turn-2', kind: 'turn.failed', payload: { turnId: 'turn-2', error } },
     ]);
+  });
+});
+
+describe('attachments', () => {
+  const file = (id: string, name: string, mime: File['mime']): File => ({ id, projectId: 'project-1', name, mime, size: 100, createdAt: 1 });
+
+  it("gives the agent the message's files in the order sent, a Word file as its text", async () => {
+    const { deps, runner } = setup();
+    deps.messages.get.mockReturnValue({
+      ...INSTRUCTOR_MESSAGE,
+      content: [
+        { type: 'text', text: 'Use these' },
+        { type: 'file', fileId: 'file-word' },
+        { type: 'text', text: 'please' },
+        { type: 'file', fileId: 'file-pdf' },
+        { type: 'file', fileId: 'file-image' },
+      ],
+    });
+    deps.files.findInProject.mockReturnValue([
+      file('file-pdf', 'field trip.pdf', 'application/pdf'),
+      file('file-image', 'diagram.png', 'image/png'),
+      file('file-word', 'lab rules.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    ]);
+
+    await runner.executeTurn('turn-1');
+
+    const filesDir = join('/data/projects/project-1/workspace', 'files');
+    expect(deps.files.findInProject).toHaveBeenCalledWith('project-1', ['file-word', 'file-pdf', 'file-image']);
+    const session = await deps.sessions.acquire.mock.results[0]!.value;
+    expect(session.send).toHaveBeenCalledWith(
+      {
+        text: 'Use these\nplease',
+        attachments: [
+          { path: join(filesDir, 'file-word.txt'), name: 'lab rules.docx', mime: 'text/plain' },
+          { path: join(filesDir, 'file-pdf.pdf'), name: 'field trip.pdf', mime: 'application/pdf' },
+          { path: join(filesDir, 'file-image.png'), name: 'diagram.png', mime: 'image/png' },
+        ],
+      },
+      TURN_LIMITS,
+      expect.any(AbortSignal),
+    );
   });
 });

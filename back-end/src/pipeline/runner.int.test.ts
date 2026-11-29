@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentDriver, AgentEvent, AgentSession, TurnErrorCode, TurnLimits, TurnResult } from '../agent/AgentDriver.js';
+import { createScriptedAgentDriver } from '../agent/scripted.js';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
+import { createFilesRepo } from '../db/files.js';
 import type { Db } from '../db/index.js';
 import { createMessagesRepo, type MessagesRepo } from '../db/messages.js';
 import { createProjectsRepo, type ProjectsRepo } from '../db/projects.js';
@@ -14,8 +16,10 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import { createMessageService } from '../services/messages.js';
+import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
+import { createCdkTools } from '../tools/index.js';
 import { createEventService, type EventService } from './events.js';
 import { createRunner, type Runner } from './runner.js';
 import { createSessionService, type SessionService } from './sessions.js';
@@ -55,6 +59,48 @@ function writingDriver(): Pick<AgentDriver, 'open'> {
         async close() {},
       };
       return session;
+    },
+  };
+}
+
+/**
+ * A driver whose agent writes a request for a draft into out/draft.txt, calls
+ * `working`, and works until cancelled; any other request it writes into
+ * out/notes.txt and completes. `openedWith` collects each session's opening id.
+ */
+function draftingDriver(openedWith: Array<string | null>, working: () => void): Pick<AgentDriver, 'open'> {
+  return {
+    async open(req) {
+      openedWith.push(req.sessionId);
+      let sessionId = req.sessionId;
+      return {
+        get sessionId() {
+          return sessionId;
+        },
+        send(input, _limits, signal) {
+          let resolveResult!: (result: TurnResult) => void;
+          const result = new Promise<TurnResult>((resolve) => {
+            resolveResult = resolve;
+          });
+          const events = (async function* (): AsyncGenerator<AgentEvent> {
+            sessionId ??= 'agent-session-1';
+            const file = input.text.includes('draft') ? 'draft.txt' : 'notes.txt';
+            yield { kind: 'tool_start', callId: 'call-1', name: 'Write', summary: `Writing ${file}`, category: 'writing' as const };
+            await fs.writeFile(join(req.workspaceDir, 'out', file), input.text);
+            yield { kind: 'tool_end', callId: 'call-1', ok: true };
+            if (file === 'draft.txt') {
+              working();
+              await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+              resolveResult({ status: 'cancelled', sessionId, text: '' });
+              return;
+            }
+            yield { kind: 'text_delta', text: 'Done.' };
+            resolveResult({ status: 'completed', sessionId, text: 'Done.' });
+          })();
+          return { events, result };
+        },
+        async close() {},
+      };
     },
   };
 }
@@ -140,9 +186,10 @@ describe('runner, end to end', () => {
 
   /** Runs turns with `driver`'s agent, capped by `turnLimits`. */
   function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits): void {
-    sessions = createSessionService({ projects, workspaces, driver, tools: () => ({ name: 'cdk', tools: [] }) });
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    runner = createRunner({ turns: createTurnsRepo(db), messages, events, sessions, workspaces, builds, turnLimits });
+    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds }, id) });
+    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, turnLimits });
   }
 
   beforeEach(async () => {
@@ -156,7 +203,7 @@ describe('runner, end to end', () => {
 
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     projectId = projects.create({ id: 'project-1', ownerId, title: 'Cell division practice', avenue: 'scorm' }).id;
-    await workspaces.create(projectId);
+    await workspaces.create(projectId, 'scorm');
   });
 
   afterEach(async () => {
@@ -193,6 +240,71 @@ describe('runner, end to end', () => {
     expect(projects.getById(projectId)?.sessionId).toBe('agent-session-1');
   });
 
+
+  describe('for a content topic, with the scripted agent', () => {
+    beforeEach(async () => {
+      useAgent(createScriptedAgentDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
+      const ownerId = createUsersRepo(db).ensureLocalUser().id;
+      projectId = projects.create({ id: 'topic-1', ownerId, title: 'Lab safety orientation', avenue: 'topic' }).id;
+      await workspaces.create(projectId, 'topic');
+    });
+
+    it('builds a ready topic checked in topic mode, then version 2 for a follow-up', async () => {
+      queueTurn('turn-1', 'queued', 'Create a lab safety orientation');
+      await runner.executeTurn('turn-1');
+      queueTurn('turn-2', 'queued', 'Add the safety contract to the instructor notes [follow-up]');
+      await runner.executeTurn('turn-2');
+
+      const stored = createBuildsRepo(db).listByProject(projectId);
+      expect(stored.map(({ version, status, avenue, turnId }) => ({ version, status, avenue, turnId }))).toEqual([
+        { version: 1, status: 'ready', avenue: 'topic', turnId: 'turn-1' },
+        { version: 2, status: 'ready', avenue: 'topic', turnId: 'turn-2' },
+      ]);
+      expect(stored.flatMap((build) => build.qa!.findings).filter((f) => f.rule.startsWith('scorm/'))).toEqual([]);
+      const secondPage = await fs.readFile(join(workspaces.buildPathFor(projectId, '2'), 'index.html'), 'utf8');
+      expect(secondPage).toContain('safety contract');
+      expect(events.after(projectId, 0).map((event) => event.kind)).not.toContain('project.updated');
+    });
+
+    it('fails the build of a topic the QA gate rejects with qa_failed and its topic findings', async () => {
+      queueTurn('turn-1', 'queued', 'Create a lab safety orientation [qa-fail]');
+      await runner.executeTurn('turn-1');
+
+      const [build] = createBuildsRepo(db).listByProject(projectId);
+      expect(build).toMatchObject({ version: 1, status: 'failed', avenue: 'topic', error: { code: 'qa_failed' } });
+      expect(build!.qa!.findings).toContainEqual(expect.objectContaining({ rule: 'topic/no-static-script-src', severity: 'error' }));
+      expect(turnRow('turn-1').status).toBe('completed');
+    });
+  });
+
+  describe('for a project with no avenue, with the scripted agent', () => {
+    beforeEach(async () => {
+      useAgent(createScriptedAgentDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
+      const ownerId = createUsersRepo(db).ensureLocalUser().id;
+      projectId = projects.create({ id: 'unpicked-1', ownerId, title: 'Cell division practice' }).id;
+      await workspaces.create(projectId, null);
+    });
+
+    it.each([
+      ['Create a workplace safety quiz', 'scorm'],
+      ['Create a lesson with separate student and instructor views', 'topic'],
+    ] as const)('sets the avenue from the request, builds it, and keeps it for the next request: %s', async (text, avenue) => {
+      queueTurn('turn-1', 'queued', text);
+      await runner.executeTurn('turn-1');
+      queueTurn('turn-2', 'queued', 'Add to it [follow-up]');
+      await runner.executeTurn('turn-2');
+
+      expect(projects.getById(projectId)?.avenue).toBe(avenue);
+      const kinds = events.after(projectId, 0).map((event) => event.kind);
+      expect(kinds.filter((kind) => kind === 'project.updated')).toHaveLength(1);
+      expect(kinds.indexOf('project.updated')).toBeLessThan(kinds.indexOf('build.created'));
+      const stored = createBuildsRepo(db).listByProject(projectId);
+      expect(stored.map((build) => [build.version, build.status, build.avenue])).toEqual([
+        [1, 'ready', avenue],
+        [2, 'ready', avenue],
+      ]);
+    });
+  });
 
   it('creates no build for a turn that leaves the output unchanged', async () => {
     useAgent(steppingDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
@@ -274,6 +386,102 @@ describe('runner, end to end', () => {
     await runner.executeTurn('smaller');
 
     expect(turnRow('smaller')).toMatchObject({ status: 'completed', usage: { steps: 2 } });
+  });
+
+  it('ends a turn at its time limit with time_limit_exceeded and keeps changes made so far', async () => {
+    const slowDriver: Pick<AgentDriver, 'open'> = {
+      async open(req) {
+        return {
+          sessionId: req.sessionId,
+          send(_input, _limits, signal) {
+            let resolveResult!: (result: TurnResult) => void;
+            const result = new Promise<TurnResult>((resolve) => { resolveResult = resolve; });
+            const events = (async function* (): AsyncGenerator<AgentEvent> {
+              yield { kind: 'tool_start', callId: 'call-1', name: 'Write', summary: 'Writing notes.txt', category: 'writing' as const };
+              await fs.writeFile(join(req.workspaceDir, 'out', 'notes.txt'), 'partial work');
+              yield { kind: 'tool_end', callId: 'call-1', ok: true };
+              await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+              resolveResult({ status: 'cancelled', sessionId: null, text: '', usage: { steps: 1 } });
+            })();
+            return { events, result };
+          },
+          async close() {},
+        };
+      },
+    };
+    useAgent(slowDriver, { maxSteps: 60, maxBudgetUsd: 10, maxTurnMinutes: 0.01 });
+    queueTurn('slow', 'queued', 'Do something slow');
+
+    await runner.executeTurn('slow');
+
+    const error = { code: 'time_limit_exceeded', message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' };
+    expect(turnRow('slow')).toMatchObject({ status: 'failed', error });
+    expect(events.after(projectId, 0).at(-1)).toMatchObject({ kind: 'turn.failed', payload: { error } });
+    expect(await fs.readFile(join(workspaces.pathFor(projectId), 'out', 'notes.txt'), 'utf8')).toBe('partial work');
+  });
+
+  describe('cancelling', () => {
+    let openedWith: Array<string | null>;
+    let working: Promise<void>;
+
+    beforeEach(() => {
+      openedWith = [];
+      let markWorking!: () => void;
+      working = new Promise((resolve) => {
+        markWorking = resolve;
+      });
+      useAgent(draftingDriver(openedWith, markWorking), { maxSteps: 60, maxBudgetUsd: 10 });
+    });
+
+    it('stops a running turn and keeps its output for the next completed turn to build, in the same agent session', async () => {
+      queueTurn('stopped', 'queued', 'Write a draft');
+
+      const ended = runner.executeTurn('stopped');
+      await working;
+      runner.cancel('stopped');
+      await ended;
+
+      expect(turnRow('stopped')).toMatchObject({ status: 'cancelled', error: null, replyId: null });
+      expect(turnRow('stopped').finishedAt).toBeTypeOf('number');
+      expect(events.after(projectId, 0).map((event) => event.kind)).toEqual(['turn.started', 'tool.started', 'tool.finished', 'turn.cancelled']);
+      expect(createBuildsRepo(db).listByProject(projectId)).toEqual([]);
+      expect(projects.getById(projectId)?.sessionId).toBe('agent-session-1');
+      expect(await fs.readFile(join(workspaces.pathFor(projectId), 'out', 'draft.txt'), 'utf8')).toBe('Write a draft');
+
+      queueTurn('follow-up', 'queued', 'Now add notes');
+      await runner.executeTurn('follow-up');
+
+      expect(turnRow('follow-up').status).toBe('completed');
+      expect(openedWith).toEqual([null, 'agent-session-1']);
+      const builds = createBuildsRepo(db).listByProject(projectId);
+      expect(builds).toHaveLength(1);
+      expect(builds[0]!.outputHash).toBe(await workspaces.hashOutput(projectId));
+    });
+
+    it('ends a queued turn cancelled, so the runner never starts it', async () => {
+      queueTurn('queued', 'queued', 'Write a draft');
+
+      runner.cancel('queued');
+      await runner.executeTurn('queued');
+
+      expect(turnRow('queued')).toMatchObject({ status: 'cancelled', startedAt: null });
+      expect(events.after(projectId, 0).map((event) => event.kind)).toEqual(['turn.cancelled']);
+      expect(openedWith).toEqual([]);
+    });
+
+    it('cancels the running turn when the back end shuts down, so the next start leaves it cancelled, not interrupted', async () => {
+      queueTurn('at-shutdown', 'queued', 'Write a draft');
+
+      void runner.executeTurn('at-shutdown');
+      await working;
+      await runner.cancelAll();
+      await sessions.closeAll();
+      runner.failInterrupted();
+
+      expect(turnRow('at-shutdown')).toMatchObject({ status: 'cancelled', error: null });
+      expect(events.after(projectId, 0).map((event) => event.kind).at(-1)).toBe('turn.cancelled');
+      expect(projects.getById(projectId)?.sessionId).toBe('agent-session-1');
+    });
   });
 
   describe('its log', () => {
