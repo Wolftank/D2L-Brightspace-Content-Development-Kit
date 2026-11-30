@@ -99,6 +99,8 @@ export interface TurnLimits {
   maxSteps?: number;
   /** Maximum spend for this turn, in US dollars. */
   maxBudgetUsd?: number;
+  /** Maximum wall-clock minutes for this turn. */
+  maxTurnMinutes?: number;
 }
 
 /** A named group of tools. The agent sees each one as `mcp__<name>__<tool>`. */

@@ -17,7 +17,7 @@ import type { EventService } from './events.js';
 import type { SessionService } from './sessions.js';
 import type { SuggestionStore } from './suggestions.js';
 
-export type RunnerErrorCode = TurnErrorCode | 'workspace_missing' | 'interrupted' | 'internal_error';
+export type RunnerErrorCode = TurnErrorCode | 'workspace_missing' | 'interrupted' | 'time_limit_exceeded' | 'internal_error';
 
 /** What the instructor reads when a turn fails, and the one thing to do next, by error code. */
 export const TURN_ERRORS: Record<RunnerErrorCode, Omit<TurnError, 'code'>> = {
@@ -32,6 +32,7 @@ export const TURN_ERRORS: Record<RunnerErrorCode, Omit<TurnError, 'code'>> = {
   driver_error: { message: 'The agent stopped unexpectedly before it finished.', nextStep: 'send_again' },
   workspace_missing: { message: "This project's files are missing, so the request couldn't run.", nextStep: 'new_project' },
   interrupted: { message: 'The app closed before this request finished. Changes made so far are kept.', nextStep: 'send_again' },
+  time_limit_exceeded: { message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' },
   internal_error: { message: 'Something went wrong while running this request.', nextStep: 'send_again' },
 };
 
@@ -264,10 +265,33 @@ export function createRunner(deps: RunnerDeps): Runner {
     let replyId: string = randomUUID();
     const feed = statusFeed(turn);
     deps.suggestions.take(turn.projectId);
-    const { result, replies } = await converseInSession(turn, input, settings, replyId, feed, controller);
+
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (deps.turnLimits.maxTurnMinutes !== undefined) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, deps.turnLimits.maxTurnMinutes * 60_000);
+    }
+
+    let conversation: Conversation;
+    try {
+      conversation = await converseInSession(turn, input, settings, replyId, feed, controller);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    const { result, replies } = conversation;
     const suggestions = deps.suggestions.take(turn.projectId);
 
-    if (result.status === 'cancelled') return { status: 'cancelled', usage: result.usage };
+    if (result.status === 'cancelled') {
+      if (timedOut) {
+        const durationMin = deps.turnLimits.maxTurnMinutes!;
+        turnLog(turn).warn({ durationMin }, 'Turn hit the time limit');
+        return failure(turn, 'time_limit_exceeded', `Turn exceeded the ${durationMin}-minute time limit`, { usage: result.usage });
+      }
+      return { status: 'cancelled', usage: result.usage };
+    }
     if (result.status === 'failed') {
       const error = result.error ?? { code: 'agent_error', message: 'The driver reported no error' };
       return failure(turn, error.code, error.message, { usage: result.usage });

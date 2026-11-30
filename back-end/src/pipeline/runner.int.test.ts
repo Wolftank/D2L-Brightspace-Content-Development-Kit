@@ -494,6 +494,38 @@ describe('runner, end to end', () => {
     expect(turnRow('smaller')).toMatchObject({ status: 'completed', usage: { steps: 2 } });
   });
 
+  it('ends a turn at its time limit with time_limit_exceeded and keeps changes made so far', async () => {
+    const slowDriver: Pick<AgentDriver, 'open'> = {
+      async open(req) {
+        return {
+          sessionId: req.sessionId,
+          send(_input, _settings, _limits, signal) {
+            let resolveResult!: (result: TurnResult) => void;
+            const result = new Promise<TurnResult>((resolve) => { resolveResult = resolve; });
+            const events = (async function* (): AsyncGenerator<AgentEvent> {
+              yield { kind: 'tool_start', callId: 'call-1', name: 'Write', summary: 'Writing notes.txt', category: 'writing' as const };
+              await fs.writeFile(join(req.workspaceDir, 'out', 'notes.txt'), 'partial work');
+              yield { kind: 'tool_end', callId: 'call-1', ok: true };
+              await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+              resolveResult({ status: 'cancelled', sessionId: null, text: '', usage: { steps: 1 } });
+            })();
+            return { events, result };
+          },
+          async close() {},
+        };
+      },
+    };
+    useAgent(slowDriver, { maxSteps: 60, maxBudgetUsd: 10, maxTurnMinutes: 0.01 });
+    queueTurn('slow', 'queued', 'Do something slow');
+
+    await runner.executeTurn('slow');
+
+    const error = { code: 'time_limit_exceeded', message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' };
+    expect(turnRow('slow')).toMatchObject({ status: 'failed', error });
+    expect(events.after(projectId, 0).at(-1)).toMatchObject({ kind: 'turn.failed', payload: { error } });
+    expect(await fs.readFile(join(workspaces.pathFor(projectId), 'out', 'notes.txt'), 'utf8')).toBe('partial work');
+  });
+
   describe('cancelling', () => {
     let openedWith: Array<string | null>;
     let working: Promise<void>;

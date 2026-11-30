@@ -33,6 +33,7 @@ describe('errors an instructor can see', () => {
       driver_error: 'send_again',
       workspace_missing: 'new_project',
       interrupted: 'send_again',
+      time_limit_exceeded: 'smaller_request',
       internal_error: 'send_again',
     });
   });
