@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { inArray } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentDriver, AgentEvent, AgentSession, TurnErrorCode, TurnLimits, TurnResult } from '../agent/AgentDriver.js';
-import { createScriptedAgentDriver } from '../agent/scripted.js';
+import { createScriptedAgentDriver, SCRIPTED_DEFAULT_MODEL, SUGGESTIONS } from '../agent/scripted.js';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
 import { createFilesRepo } from '../db/files.js';
 import type { Db } from '../db/index.js';
 import { createMessagesRepo, type MessagesRepo } from '../db/messages.js';
+import { createSettingsRepo } from '../db/settings.js';
 import { createProjectsRepo, type ProjectsRepo } from '../db/projects.js';
 import { turns as turnsTable } from '../db/schema.js';
 import { testDb } from '../db/test-db.js';
@@ -18,13 +19,15 @@ import { createUsersRepo } from '../db/users.js';
 import { createMessageService } from '../services/messages.js';
 import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
+import { createSettingsService, type SettingsService } from '../services/settings.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
 import { createEventService, type EventService } from './events.js';
 import { createRunner, type Runner } from './runner.js';
 import { createSessionService, type SessionService } from './sessions.js';
+import { createSuggestionStore } from './suggestions.js';
 import { captureLog } from '../test/log.js';
-import type { Build as ApiBuild } from '@cdk/contract';
+import type { AgentSettings, Build as ApiBuild } from '@cdk/contract';
 
 /** A driver whose agent writes the request into out/notes.txt and replies "Done." */
 function writingDriver(): Pick<AgentDriver, 'open'> {
@@ -77,7 +80,7 @@ function draftingDriver(openedWith: Array<string | null>, working: () => void): 
         get sessionId() {
           return sessionId;
         },
-        send(input, _limits, signal) {
+        send(input, _settings, _limits, signal) {
           let resolveResult!: (result: TurnResult) => void;
           const result = new Promise<TurnResult>((resolve) => {
             resolveResult = resolve;
@@ -105,6 +108,51 @@ function draftingDriver(openedWith: Array<string | null>, working: () => void): 
   };
 }
 
+/**
+ * A driver that records the settings each turn is sent with, in `sent`, and
+ * replies "Done." A request containing "hold" waits for `release` before it
+ * replies; `holding` resolves once it is waiting. `opened` counts the
+ * sessions it opens.
+ */
+function recordingDriver() {
+  const sent: AgentSettings[] = [];
+  let opened = 0;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markHolding!: () => void;
+  const holding = new Promise<void>((resolve) => {
+    markHolding = resolve;
+  });
+  const driver: Pick<AgentDriver, 'open'> = {
+    async open(req) {
+      opened++;
+      return {
+        sessionId: req.sessionId,
+        send(input, settings) {
+          sent.push(settings);
+          let resolveResult!: (result: TurnResult) => void;
+          const result = new Promise<TurnResult>((resolve) => {
+            resolveResult = resolve;
+          });
+          const events = (async function* (): AsyncGenerator<AgentEvent> {
+            if (input.text.includes('hold')) {
+              markHolding();
+              await released;
+            }
+            yield { kind: 'text_delta', text: 'Done.' };
+            resolveResult({ status: 'completed', sessionId: 'agent-session-1', text: 'Done.' });
+          })();
+          return { events, result };
+        },
+        async close() {},
+      };
+    },
+  };
+  return { driver, sent, opened: () => opened, holding, release };
+}
+
 const STEP_COST_USD = 1;
 
 /**
@@ -118,7 +166,7 @@ function steppingDriver(): Pick<AgentDriver, 'open'> {
     async open(req) {
       const session: AgentSession = {
         sessionId: req.sessionId,
-        send(input, limits) {
+        send(input, _settings, limits) {
           const wanted = Number(/Take (\d+) steps?/.exec(input.text)?.[1] ?? 1);
           let resolveResult!: (result: TurnResult) => void;
           const result = new Promise<TurnResult>((resolve) => {
@@ -166,6 +214,8 @@ describe('runner, end to end', () => {
   let workspaces: WorkspaceService;
   let sessions: SessionService;
   let runner: Runner;
+  let settings: SettingsService;
+  let ownerId: string;
   let projectId: string;
 
   function queueTurn(turnId: string, status: 'queued' | 'running' = 'queued', text = `Request for ${turnId}`): void {
@@ -188,8 +238,9 @@ describe('runner, end to end', () => {
   function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits): void {
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
     const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
-    sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds }, id) });
-    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, turnLimits });
+    const suggestions = createSuggestionStore();
+    sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds, suggestions }, id) });
+    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits });
   }
 
   beforeEach(async () => {
@@ -199,9 +250,10 @@ describe('runner, end to end', () => {
     messages = createMessagesRepo(db);
     events = createEventService(createEventsRepo(db));
     workspaces = createWorkspaceService({ dataDir });
+    settings = createSettingsService({ settings: createSettingsRepo(db), driver: createScriptedAgentDriver() });
     useAgent(writingDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
 
-    const ownerId = createUsersRepo(db).ensureLocalUser().id;
+    ownerId = createUsersRepo(db).ensureLocalUser().id;
     projectId = projects.create({ id: 'project-1', ownerId, title: 'Cell division practice', avenue: 'scorm' }).id;
     await workspaces.create(projectId, 'scorm');
   });
@@ -277,6 +329,60 @@ describe('runner, end to end', () => {
     });
   });
 
+  describe('suggestions, with the scripted agent', () => {
+    beforeEach(() => {
+      useAgent(createScriptedAgentDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
+    });
+
+    async function run(turnId: string, text: string): Promise<void> {
+      queueTurn(turnId, 'queued', text);
+      await runner.executeTurn(turnId);
+    }
+
+    const storedSuggestions = () => createBuildsRepo(db).listByProject(projectId).map((build) => build.suggestions);
+
+    it('stores the suggestions recorded in a request with its build, and the next build replaces them with an empty list', async () => {
+      await run('turn-1', 'Create a workplace safety quiz with design suggestions');
+      await run('turn-2', 'Add two questions [follow-up]');
+
+      expect(storedSuggestions()).toEqual([SUGGESTIONS, []]);
+      const stored = events.after(projectId, 0);
+      expect(stored.filter((event) => event.kind === 'build.created').map((event) => (event.payload as { build: ApiBuild }).build.suggestions)).toEqual([SUGGESTIONS, []]);
+      expect(stored.find((event) => event.kind === 'tool.started')?.payload).toMatchObject({ name: 'mcp__cdk__record_suggestions', summary: 'Noting suggestions', category: 'checking' });
+    }, 30_000);
+
+    it('drops suggestions recorded in a request that makes no build, so a later build does not get them', async () => {
+      await run('turn-1', 'Create a workplace safety quiz');
+      await run('turn-2', 'Create a workplace safety quiz with design suggestions');
+      await run('turn-3', 'Add two questions [follow-up]');
+
+      expect(storedSuggestions()).toEqual([[], []]);
+    }, 30_000);
+
+    it('drops suggestions recorded in a cancelled request', async () => {
+      await run('turn-1', 'Create a workplace safety quiz with design suggestions [cancelled]');
+      await run('turn-2', 'Create a workplace safety quiz');
+
+      expect(turnRow('turn-1').status).toBe('cancelled');
+      expect(storedSuggestions()).toEqual([[]]);
+    });
+
+    it('never changes the QA result or status of a build', async () => {
+      await run('turn-1', 'Create a workplace safety quiz with design suggestions [qa-fail]');
+      await run('turn-2', 'Create a workplace safety quiz');
+      await run('turn-3', 'Create a workplace safety quiz [qa-fail]');
+      await run('turn-4', 'Create a workplace safety quiz with design suggestions [follow-up]');
+
+      const [failedWith, ready, failedWithout, readyWith] = createBuildsRepo(db).listByProject(projectId);
+      expect(failedWith!.suggestions).toEqual(SUGGESTIONS);
+      expect(failedWithout!.suggestions).toEqual([]);
+      expect(failedWith).toMatchObject({ status: failedWithout!.status, qa: failedWithout!.qa, error: failedWithout!.error });
+      expect(failedWith).toMatchObject({ status: 'failed', error: { code: 'qa_failed' } });
+      expect(ready).toMatchObject({ status: 'ready', suggestions: [] });
+      expect(readyWith).toMatchObject({ status: 'ready', qa: { passed: true }, suggestions: SUGGESTIONS });
+    }, 30_000);
+  });
+
   describe('for a project with no avenue, with the scripted agent', () => {
     beforeEach(async () => {
       useAgent(createScriptedAgentDriver(), { maxSteps: 60, maxBudgetUsd: 10 });
@@ -303,7 +409,7 @@ describe('runner, end to end', () => {
         [1, 'ready', avenue],
         [2, 'ready', avenue],
       ]);
-    });
+    }, 15_000);
   });
 
   it('creates no build for a turn that leaves the output unchanged', async () => {
@@ -393,7 +499,7 @@ describe('runner, end to end', () => {
       async open(req) {
         return {
           sessionId: req.sessionId,
-          send(_input, _limits, signal) {
+          send(_input, _settings, _limits, signal) {
             let resolveResult!: (result: TurnResult) => void;
             const result = new Promise<TurnResult>((resolve) => { resolveResult = resolve; });
             const events = (async function* (): AsyncGenerator<AgentEvent> {
@@ -481,6 +587,45 @@ describe('runner, end to end', () => {
       expect(turnRow('at-shutdown')).toMatchObject({ status: 'cancelled', error: null });
       expect(events.after(projectId, 0).map((event) => event.kind).at(-1)).toBe('turn.cancelled');
       expect(projects.getById(projectId)?.sessionId).toBe('agent-session-1');
+    });
+  });
+
+  describe("the instructor's settings", () => {
+    it("runs a change made while the project's session is open on the session's next request", async () => {
+      const agent = recordingDriver();
+      useAgent(agent.driver, { maxSteps: 60, maxBudgetUsd: 10 });
+      queueTurn('turn-1');
+      await runner.executeTurn('turn-1');
+
+      await settings.update(ownerId, { model: 'quick', effort: 'low' });
+      queueTurn('turn-2');
+      await runner.executeTurn('turn-2');
+
+      expect(agent.sent).toEqual([
+        { model: SCRIPTED_DEFAULT_MODEL, effort: null },
+        { model: 'quick', effort: 'low' },
+      ]);
+      expect(agent.opened()).toBe(1);
+    });
+
+    it('finishes a running request on the settings it started with', async () => {
+      const agent = recordingDriver();
+      useAgent(agent.driver, { maxSteps: 60, maxBudgetUsd: 10 });
+      queueTurn('turn-1', 'queued', 'Request to hold');
+      const running = runner.executeTurn('turn-1');
+      await agent.holding;
+
+      await settings.update(ownerId, { model: 'standard', effort: 'max' });
+      agent.release();
+      await running;
+      queueTurn('turn-2');
+      await runner.executeTurn('turn-2');
+
+      expect(turnRow('turn-1').status).toBe('completed');
+      expect(agent.sent).toEqual([
+        { model: SCRIPTED_DEFAULT_MODEL, effort: null },
+        { model: 'standard', effort: 'max' },
+      ]);
     });
   });
 

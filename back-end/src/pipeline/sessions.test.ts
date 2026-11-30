@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDriver, AgentSession, SessionRequest, ToolServerSpec } from '../agent/AgentDriver.js';
 import type { Project } from '../db/schema.js';
 import { NotFound, WorkspaceMissing } from '../errors.js';
-import { KIT_DIR, SCORM_SKILLS, TOPIC_SKILLS, skillsForAvenue } from '../kit.js';
+import { KIT_DIR } from '../kit.js';
 import { createSessionService, SESSION_IDLE_MS, type SessionService } from './sessions.js';
 
 type FakeSession = AgentSession & { sessionId: string | null; close: ReturnType<typeof vi.fn> };
@@ -82,7 +82,7 @@ describe('session service', () => {
     vi.restoreAllMocks();
   });
 
-  it('opens a new session in the project workspace with the SCORM skills, its instructions, and its own CDK tools', async () => {
+  it("opens a new session in the project workspace with the avenues', QA, and suggestions skills, its instructions, and its own CDK tools", async () => {
     await service.acquire('p1');
 
     expect(opened).toHaveLength(1);
@@ -90,7 +90,7 @@ describe('session service', () => {
       workspaceDir: workspaceDirOf('p1'),
       sessionId: null,
       skillsDir: join(KIT_DIR, 'skills'),
-      skills: SCORM_SKILLS,
+      skills: ['d2l-scorm-package', 'd2l-content-topic', 'd2l-tenant-qa', 'd2l-tilt-udl-suggestions'],
     });
     expect(opened[0]?.tools).toBe(TOOLS);
     expect(toolsFor).toEqual(['p1']);
@@ -183,7 +183,7 @@ describe('session service', () => {
     expect(driver.open).toHaveBeenCalledTimes(2);
   });
 
-  it('opens a topic project with content-topic skills', async () => {
+  it('opens a topic project with content-topic instructions', async () => {
     projectRows.set('pt', {
       id: 'pt',
       ownerId: 'owner-1',
@@ -198,9 +198,32 @@ describe('session service', () => {
     await service.acquire('pt');
 
     expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({
-      skills: TOPIC_SKILLS,
-    });
+    expect(opened[0]?.instructions).toContain('Output format: content topic');
+  });
+
+  it('opens a project with no avenue with the router skill, then opens it again once the avenue is set', async () => {
+    addProject('pn', 'stored-session');
+    projectRows.set('pn', { ...projectRows.get('pn')!, avenue: null });
+
+    await service.acquire('pn');
+    projectRows.set('pn', { ...projectRows.get('pn')!, avenue: 'topic' });
+    service.release('pn');
+    await service.acquire('pn');
+
+    expect(opened.map((req) => req.skills.includes('d2l-experience-router'))).toEqual([true, false]);
+    expect(opened.map((req) => req.skills.includes('d2l-tilt-udl-suggestions'))).toEqual([true, true]);
+    expect(opened[0]?.instructions).toContain('Output format: not picked yet');
+    expect(opened[1]?.instructions).toContain('Output format: content topic');
+    expect(opened[1]?.sessionId).toBe('stored-session');
+    expect(sessions[0]?.close).toHaveBeenCalledOnce();
+  });
+
+  it('opens no session for a project whose avenue CDK cannot build', async () => {
+    addProject('pw');
+    projectRows.set('pw', { ...projectRows.get('pw')!, avenue: 'widget' });
+
+    await expect(service.acquire('pw')).rejects.toThrow('which CDK cannot build');
+    expect(opened).toEqual([]);
   });
 
   it('keeps each project in its own workspace and session', async () => {
@@ -213,6 +236,26 @@ describe('session service', () => {
     expect(opened.map((req) => req.workspaceDir)).toEqual([workspaceDirOf('p1'), workspaceDirOf('p2')]);
     expect(sessions[0]?.close).toHaveBeenCalledTimes(1);
     expect(sessions[1]?.close).not.toHaveBeenCalled();
+  });
+
+  it('closes every open session on closeAll, saving each session id, even when one fails to close', async () => {
+    addProject('p2');
+    await service.acquire('p1');
+    await service.acquire('p2');
+    service.release('p2');
+    sessions[0]!.sessionId = 'agent-session-1';
+    sessions[1]!.sessionId = 'agent-session-2';
+    sessions[0]!.close.mockRejectedValueOnce(new Error('close failed'));
+
+    await service.closeAll();
+
+    expect(sessions.map((session) => session.close.mock.calls.length)).toEqual([1, 1]);
+    expect(projectRows.get('p1')?.sessionId).toBe('agent-session-1');
+    expect(projectRows.get('p2')?.sessionId).toBe('agent-session-2');
+    await vi.advanceTimersByTimeAsync(SESSION_IDLE_MS);
+    expect(sessions[1]!.close).toHaveBeenCalledTimes(1);
+    await service.acquire('p1');
+    expect(opened).toHaveLength(3);
   });
 
   it('recovers from an idle close that fails and reopens on the next acquire', async () => {

@@ -7,6 +7,25 @@
 
 export type Avenue = 'topic' | 'scorm' | 'widget' | 'external';
 
+/** The avenues CDK can build: a project is created with one of these. */
+export type BuildableAvenue = Extract<Avenue, 'scorm' | 'topic'>;
+
+/** Who a preview runs as, by the D2L role name a topic reads from `Access.ClasslistRoleName`. */
+export type PreviewRole = 'Student' | 'Instructor';
+
+/** The query of `/preview/player.html` on the preview origin. */
+export interface PreviewPlayerQuery {
+  buildId: string;
+  /** A fresh id per launch, echoed in the player's `cdk-preview` messages. */
+  attempt: string;
+  /** The app's origin; the player answers only to it. */
+  parentOrigin: string;
+  /** The build's avenue. Defaults to `scorm`. */
+  avenue?: BuildableAvenue;
+  /** Defaults to `Student`. */
+  role?: PreviewRole;
+}
+
 export interface User {
   id: string;
   displayName: string;
@@ -24,6 +43,35 @@ export interface Project {
   createdAt: number;
   /** When the project was last used: created, sent a message, or finished a build. Orders the project list. */
   updatedAt: number;
+}
+
+/** The type of an accepted file, decided by its content: PDF, Word (.docx), text, PNG, or JPG. */
+export type FileMime =
+  | 'application/pdf'
+  | 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  | 'text/plain'
+  | 'image/png'
+  | 'image/jpeg';
+
+/** The File resource: a file the instructor uploaded to a project. Named apart from the DOM's `File`. */
+export interface ProjectFile {
+  id: string;
+  projectId: string;
+  /** The name the file was uploaded with, cleaned for display. */
+  name: string;
+  mime: FileMime;
+  /** In bytes. */
+  size: number;
+  createdAt: number;
+}
+
+export interface UploadFileResponse {
+  file: ProjectFile;
+}
+
+export interface FileListResponse {
+  /** Oldest first. */
+  items: ProjectFile[];
 }
 
 export type ContentBlock =
@@ -93,6 +141,8 @@ export interface QaFinding {
   line: number | null;
   message: string;
   because?: string;
+  /** What the finding means for students and what the instructor can do, in plain language. */
+  explanation: string;
 }
 
 export interface QaReport {
@@ -107,10 +157,17 @@ export interface BuildError {
   nextStep: NextStep;
 }
 
-export interface PedagogyReport {
-  tilt: unknown[];
-  udl: unknown[];
-}
+/** The TILT elements an assignment states to students. */
+export type TiltElement = 'Purpose' | 'Task' | 'Criteria';
+
+/** The UDL principles. */
+export type UdlPrinciple = 'Engagement' | 'Representation' | 'Action & Expression';
+
+/** An optional design suggestion on a build, from one TILT element or UDL principle. */
+export type BuildSuggestion = { suggestion: string; reason: string } & (
+  | { framework: 'tilt'; principle: TiltElement }
+  | { framework: 'udl'; principle: UdlPrinciple }
+);
 
 export interface Build {
   id: string;
@@ -122,7 +179,8 @@ export interface Build {
   error: BuildError | null;
   /** Hash of the output the build copied; null while checking and when the copy failed. */
   outputHash: string | null;
-  pedagogy: PedagogyReport | null;
+  /** The agent's suggestions for this build, most useful first; empty when it made none. */
+  suggestions: BuildSuggestion[];
   turnId: string | null;
   createdAt: number;
 }
@@ -146,6 +204,7 @@ export interface Deployment {
 export type ProgressCategory = 'thinking' | 'reading' | 'searching' | 'writing' | 'checking' | 'building' | 'other';
 
 export interface EventPayloads {
+  'project.updated': { project: Project };
   'turn.started': { turnId: string; startedAt: number };
   'turn.status': { turnId: string; text: string; category: ProgressCategory };
   'message.delta': { turnId: string; messageId: string; text: string };
@@ -182,16 +241,67 @@ export interface ApiErrorBody {
 export interface MeResponse {
   user: User;
   mode: 'local' | 'hosted';
-  agent: { name: string; ok: boolean; version?: string; detail?: string };
+  agent: { name: string; ok: boolean; detail?: string };
 }
 
-/** Creates a project. Any other field is ignored. */
+/** How much reasoning effort the agent spends on a request. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** The instructor's model and effort, which each of their requests runs on from the next one. */
+export interface AgentSettings {
+  /** A model's `id`, or the full model id a model `resolvesTo`. */
+  model: string;
+  /** Null runs the agent's default effort. */
+  effort: Effort | null;
+}
+
+/** A model the instructor's agent account can use. */
+export interface ModelOption {
+  /** What `AgentSettings.model` is set to when the instructor picks this model. */
+  id: string;
+  /** The full model id that `id` stands for, when `id` is an alias such as `sonnet`. */
+  resolvesTo?: string;
+  name: string;
+  description: string;
+  /** The effort levels it supports. Empty when it runs only the agent's default effort. */
+  efforts: Effort[];
+}
+
+/** The instructor's settings and the models to choose from. `models` is empty when the agent can't list them, such as while signed out. */
+export interface SettingsResponse {
+  settings: AgentSettings;
+  models: ModelOption[];
+}
+
+/** Changes the instructor's settings. An omitted field keeps its value. */
+export interface UpdateSettingsRequest {
+  model?: string;
+  effort?: Effort | null;
+}
+
+export interface UpdateSettingsResponse {
+  settings: AgentSettings;
+}
+
+/** Creates a project. An omitted avenue lets CDK pick the format. */
 export interface CreateProjectRequest {
   title: string;
-  avenue?: 'scorm' | 'topic';
+  avenue?: BuildableAvenue;
 }
 
 export interface CreateProjectResponse {
+  project: Project;
+}
+
+/** Changes a project's title, its avenue, or both. At least one is required. */
+export interface UpdateProjectRequest {
+  /** The new title, with the rule for creating a project: trimmed, and not blank. */
+  title?: string;
+  /** Replaces the project's working output with the avenue's starter. Earlier builds stay. */
+  avenue?: BuildableAvenue;
+}
+
+export interface UpdateProjectResponse {
   project: Project;
 }
 

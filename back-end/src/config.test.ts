@@ -11,7 +11,7 @@ describe('loadConfig', () => {
     expect(loadConfig({ LOCALAPPDATA: '/appdata' })).toEqual({
       port: 3000,
       dataDir: resolve('/appdata', 'CDK'),
-      agent: { driver: 'claude', model: undefined, effort: undefined },
+      driver: 'claude',
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10, maxTurnMinutes: undefined },
       appOrigin: 'http://127.0.0.1:5173',
       previewOrigin: 'http://preview.localhost:3000',
@@ -28,8 +28,6 @@ describe('loadConfig', () => {
   it('reads every setting from the environment', () => {
     const config = loadConfig({
       AGENT_DRIVER: 'claude',
-      AGENT_MODEL: 'claude-sonnet-5',
-      AGENT_EFFORT: 'medium',
       AGENT_MAX_STEPS: '30',
       AGENT_MAX_BUDGET_USD: '2.5',
       AGENT_MAX_TURN_MINUTES: '5',
@@ -44,7 +42,7 @@ describe('loadConfig', () => {
     expect(config).toEqual({
       port: 4000,
       dataDir: resolve('/data/cdk'),
-      agent: { driver: 'claude', model: 'claude-sonnet-5', effort: 'medium' },
+      driver: 'claude',
       turnLimits: { maxSteps: 30, maxBudgetUsd: 2.5, maxTurnMinutes: 5 },
       appOrigin: 'http://127.0.0.1:4000',
       previewOrigin: 'http://preview.localhost:4000',
@@ -80,8 +78,6 @@ describe('loadConfig', () => {
     ['PORT', ' 42 ', 'must be a whole number from 1 to 65535'],
     ['PORT', '', 'must be a whole number from 1 to 65535'],
     ['AGENT_DRIVER', 'copilot', 'must be one of claude'],
-    ['AGENT_EFFORT', 'huge', 'must be one of low, medium, high, xhigh, max'],
-    ['AGENT_MODEL', '   ', 'must not be blank'],
     ['AGENT_MAX_STEPS', '0', 'must be a whole number of 1 or more'],
     ['AGENT_MAX_STEPS', '-5', 'must be a whole number of 1 or more'],
     ['AGENT_MAX_STEPS', '2.5', 'must be a whole number of 1 or more'],

@@ -1,18 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { EventKind, EventPayloads, ProgressCategory, TurnError } from '@cdk/contract';
+import type { AgentSettings, BuildSuggestion, EventKind, EventPayloads, ProgressCategory, TurnError } from '@cdk/contract';
 import type { AgentEvent, AgentSession, TurnErrorCode, TurnInput, TurnLimits, TurnResult } from '../agent/AgentDriver.js';
 import type { FilesRepo } from '../db/files.js';
 import type { MessagesRepo } from '../db/messages.js';
+import type { ProjectsRepo } from '../db/projects.js';
 import type { Turn } from '../db/schema.js';
 import type { FinishedTurnDetails, FinishTurnInput, RunningTurn, TurnsRepo } from '../db/turns.js';
 import { WorkspaceMissing } from '../errors.js';
 import { log } from '../log.js';
 import type { BuildService } from '../services/builds.js';
+import type { SettingsService } from '../services/settings.js';
 import { attachmentFor } from '../services/files.js';
 import type { WorkspaceService } from '../services/workspaces.js';
 import type { EventService } from './events.js';
 import type { SessionService } from './sessions.js';
+import type { SuggestionStore } from './suggestions.js';
 
 export type RunnerErrorCode = TurnErrorCode | 'workspace_missing' | 'interrupted' | 'time_limit_exceeded' | 'internal_error';
 
@@ -41,6 +44,11 @@ export interface RunnerDeps {
   files: Pick<FilesRepo, 'findInProject'>;
   workspaces: Pick<WorkspaceService, 'hashOutput' | 'pathFor'>;
   builds: Pick<BuildService, 'create' | 'latest' | 'canBuild'>;
+  /** Where the agent's `record_suggestions` calls leave the suggestions for the request's build. */
+  suggestions: Pick<SuggestionStore, 'take'>;
+  projects: Pick<ProjectsRepo, 'getById'>;
+  /** The project owner's model and effort, read when each turn starts. */
+  settings: Pick<SettingsService, 'get'>;
   /** The caps on every turn. */
   turnLimits: TurnLimits;
 }
@@ -173,18 +181,26 @@ export function createRunner(deps: RunnerDeps): Runner {
     }
   }
 
+  /** The model and effort of the project's owner, which the turn runs on to its end. */
+  function ownerSettings(turn: Turn): AgentSettings {
+    const project = deps.projects.getById(turn.projectId);
+    if (!project) throw new Error(`Turn ${turn.id} has no project ${turn.projectId}`);
+    return deps.settings.get(project.ownerId);
+  }
+
   /** Sends the request and reports the agent's progress, failing any tool call left unfinished when the agent's events end. On a thrown error the turn's agent work is aborted. */
   async function converse(
     turn: Turn,
     session: AgentSession,
     input: TurnInput,
+    settings: AgentSettings,
     replyId: string,
     feed: StatusFeed,
     controller: AbortController,
   ): Promise<Conversation> {
     const replies: StreamedReply[] = [{ id: replyId, text: '' }];
     try {
-      const agentTurn = session.send(input, deps.turnLimits, controller.signal);
+      const agentTurn = session.send(input, settings, deps.turnLimits, controller.signal);
       for await (const event of agentTurn.events) {
         if (event.kind === 'message_start' && replies.at(-1)!.text !== '') {
           replies.push({ id: randomUUID(), text: '' });
@@ -205,6 +221,7 @@ export function createRunner(deps: RunnerDeps): Runner {
   async function converseInSession(
     turn: Turn,
     input: TurnInput,
+    settings: AgentSettings,
     replyId: string,
     feed: StatusFeed,
     controller: AbortController,
@@ -212,7 +229,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     const session = await deps.sessions.acquire(turn.projectId);
     let conversation: Conversation | undefined;
     try {
-      conversation = await converse(turn, session, input, replyId, feed, controller);
+      conversation = await converse(turn, session, input, settings, replyId, feed, controller);
       return conversation;
     } finally {
       if (conversation?.result.status === 'completed') {
@@ -225,24 +242,29 @@ export function createRunner(deps: RunnerDeps): Runner {
     }
   }
 
-  /** Builds the output when it can be built and differs from the latest build's, or from `startHash` before the project's first build. */
-  async function buildIfChanged(turn: Turn, startHash: string, feed: StatusFeed): Promise<void> {
+  /**
+   * Builds the output, with `suggestions`, when it can be built and differs
+   * from the latest build's, or from `startHash` before the project's first build.
+   */
+  async function buildIfChanged(turn: Turn, startHash: string, feed: StatusFeed, suggestions: BuildSuggestion[]): Promise<void> {
     const outputHash = await deps.workspaces.hashOutput(turn.projectId);
     const latest = deps.builds.latest(turn.projectId);
     if (outputHash === (latest ? latest.outputHash : startHash)) return;
     if (!(await deps.builds.canBuild(turn.projectId))) return;
     feed.status('Checking your build', 'checking');
-    await deps.builds.create(turn.projectId, turn.id);
+    await deps.builds.create(turn.projectId, turn.id, suggestions);
   }
 
   async function run(turn: RunningTurn, controller: AbortController): Promise<FinishTurnInput> {
     append(turn, 'turn.started', { turnId: turn.id, startedAt: turn.startedAt });
-    turnLog(turn).info('Turn started');
+    const settings = ownerSettings(turn);
+    turnLog(turn).info({ settings }, 'Turn started');
     const startHash = await deps.workspaces.hashOutput(turn.projectId);
     const input = instructorInput(turn);
     turnLog(turn).debug({ messageId: turn.messageId, text: input.text }, 'Instructor message');
     let replyId: string = randomUUID();
     const feed = statusFeed(turn);
+    deps.suggestions.take(turn.projectId);
 
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -255,11 +277,12 @@ export function createRunner(deps: RunnerDeps): Runner {
 
     let conversation: Conversation;
     try {
-      conversation = await converseInSession(turn, input, replyId, feed, controller);
+      conversation = await converseInSession(turn, input, settings, replyId, feed, controller);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
     const { result, replies } = conversation;
+    const suggestions = deps.suggestions.take(turn.projectId);
 
     if (result.status === 'cancelled') {
       if (timedOut) {
@@ -295,7 +318,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       }
     }
     try {
-      await buildIfChanged(turn, startHash, feed);
+      await buildIfChanged(turn, startHash, feed, suggestions);
     } catch (err) {
       return failure(turn, thrownCode(err), err, { usage: result.usage, replyId });
     }

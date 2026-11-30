@@ -4,7 +4,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookCallback, PreToolUseHookInput, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { AgentSettings } from '@cdk/contract';
 import type { AgentEvent, SessionRequest, ToolResult, TurnResult } from './AgentDriver.js';
+
+/** Claude's default model with its default effort. */
+const DEFAULT_SETTINGS: AgentSettings = { model: 'claude-sonnet-5-5', effort: null };
 
 const RESULT = {
   type: 'result',
@@ -64,10 +68,10 @@ describe('Claude turns', () => {
     };
   }
 
-  async function runTurn(settings: object = {}): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
+  async function runTurn(settings: AgentSettings = DEFAULT_SETTINGS): Promise<{ options: Record<string, unknown>; result: TurnResult }> {
     const { createClaudeAgentDriver } = await import('./claude.js');
-    const session = await createClaudeAgentDriver(settings).open(request());
-    const turn = session.send({ text: 'Hi', attachments: [] }, {}, new AbortController().signal);
+    const session = await createClaudeAgentDriver().open(request());
+    const turn = session.send({ text: 'Hi', attachments: [] }, settings, {}, new AbortController().signal);
     for await (const event of turn.events) void event;
     return { options: calls[0]!.options, result: await turn.result };
   }
@@ -101,16 +105,16 @@ describe('Claude turns', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it('runs a turn with the configured model and effort', async () => {
-    const { options } = await runTurn({ model: 'claude-sonnet-5', effort: 'medium' });
+  it('runs a turn on the model and effort it is sent with', async () => {
+    const { options } = await runTurn({ model: 'opus', effort: 'xhigh' });
 
-    expect(options).toMatchObject({ model: 'claude-sonnet-5', effort: 'medium' });
+    expect(options).toMatchObject({ model: 'opus', effort: 'xhigh' });
   });
 
-  it("leaves model and effort to the account's defaults when unset", async () => {
+  it("leaves effort to Claude's default when the settings' effort is null", async () => {
     const { options } = await runTurn();
 
-    expect(options).not.toHaveProperty('model');
+    expect(options).toMatchObject({ model: 'claude-sonnet-5-5' });
     expect(options).not.toHaveProperty('effort');
   });
 
@@ -234,6 +238,251 @@ describe('Claude turns', () => {
       error: { code: 'agent_unrestricted', message: expect.stringContaining('unexpected tools: WebFetch') },
     });
   });
+});
+
+describe('Claude turns, cancelled', () => {
+  let dir: string;
+  let queryOptions: Record<string, unknown> | undefined;
+  let interrupt: () => Promise<unknown>;
+  let afterInit: (signal: AbortSignal) => AsyncIterable<unknown>;
+
+  /** The result the CLI sends for an interrupted turn. */
+  const INTERRUPTED = {
+    type: 'result',
+    subtype: 'error_during_execution',
+    is_error: true,
+    errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null'],
+    session_id: 'session-1',
+    usage: { input_tokens: 5, output_tokens: 2 },
+    total_cost_usd: 0.01,
+    num_turns: 1,
+  };
+
+  /** Works until the query is aborted, then throws as an aborted query does. */
+  async function* untilAborted(signal: AbortSignal): AsyncGenerator<unknown> {
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    throw new Error('Operation aborted');
+  }
+
+  function queryAborted(): boolean {
+    return (queryOptions!.abortController as AbortController).signal.aborted;
+  }
+
+  /** Starts a turn in a new session and consumes its events. */
+  async function startTurn(signal: AbortSignal) {
+    const { createClaudeAgentDriver } = await import('./claude.js');
+    const session = await createClaudeAgentDriver().open({
+      workspaceDir: join(dir, 'workspace'),
+      sessionId: null,
+      instructions: 'Follow instructions exactly.',
+      skillsDir: join(dir, 'skills'),
+      skills: [],
+      tools: { name: 'cdk', tools: [] },
+    });
+    const turn = session.send({ text: 'Write a long essay', attachments: [] }, DEFAULT_SETTINGS, {}, signal);
+    const drained = (async () => {
+      for await (const event of turn.events) void event;
+    })();
+    return { result: turn.result, drained };
+  }
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(join(tmpdir(), 'cdk-claude-cancel-'));
+    await fs.mkdir(join(dir, 'skills'));
+    queryOptions = undefined;
+    interrupt = async () => undefined;
+    afterInit = untilAborted;
+    const { BUILT_IN_TOOLS } = await import('./claude.js');
+    const init = { type: 'system', subtype: 'init', session_id: 'session-1', tools: BUILT_IN_TOOLS, mcp_servers: [], skills: [], agents: [], plugins: [] };
+    vi.resetModules();
+    vi.doMock('@anthropic-ai/claude-agent-sdk', () => ({
+      query: ({ options }: { options: Record<string, unknown> }) => {
+        queryOptions = options;
+        const stream = (async function* () {
+          yield init;
+          yield* afterInit((options.abortController as AbortController).signal);
+        })();
+        return Object.assign(stream, { interrupt: () => interrupt() });
+      },
+      createSdkMcpServer: (options: FakeToolServer) => options,
+      tool: (name: string) => ({ name }),
+    }));
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    vi.doUnmock('@anthropic-ai/claude-agent-sdk');
+    vi.resetModules();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('interrupts the turn when its signal fires and reports it cancelled with its session id and usage, leaving the query unaborted', async () => {
+    let interrupted!: () => void;
+    const interruption = new Promise<void>((resolve) => {
+      interrupted = resolve;
+    });
+    interrupt = async () => interrupted();
+    afterInit = async function* () {
+      await interruption;
+      yield INTERRUPTED;
+    };
+    const controller = new AbortController();
+    const turn = await startTurn(controller.signal);
+
+    controller.abort();
+    await turn.drained;
+
+    expect(await turn.result).toEqual({
+      status: 'cancelled',
+      sessionId: 'session-1',
+      text: '',
+      usage: { inputTokens: 5, outputTokens: 2, costUsd: 0.01, steps: 1 },
+    });
+    expect(queryAborted()).toBe(false);
+  });
+
+  it('aborts the query when an interrupted turn has not ended within the grace period', async () => {
+    const { INTERRUPT_GRACE_MS } = await import('./claude.js');
+    const controller = new AbortController();
+    const turn = await startTurn(controller.signal);
+    vi.useFakeTimers();
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(INTERRUPT_GRACE_MS - 1);
+    expect(queryAborted()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await turn.drained;
+
+    expect(queryAborted()).toBe(true);
+    expect(await turn.result).toEqual({ status: 'cancelled', sessionId: 'session-1', text: '' });
+  });
+});
+
+describe('Claude sign-in', () => {
+  let configDir: string;
+
+  beforeEach(async () => {
+    configDir = await fs.mkdtemp(join(tmpdir(), 'cdk-claude-config-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    vi.stubEnv('ANTHROPIC_API_KEY', undefined);
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', undefined);
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    vi.doUnmock('node:child_process');
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    await fs.rm(configDir, { recursive: true, force: true });
+  });
+
+  it('reports the packaged Claude Code signed out with no login, and signed in with one', async () => {
+    const { createClaudeAgentDriver } = await import('./claude.js');
+    const driver = createClaudeAgentDriver();
+
+    expect(await driver.probe()).toEqual({ ok: false, detail: 'Claude Code is not signed in' });
+
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-not-a-real-key');
+    expect(await driver.probe()).toEqual({ ok: true });
+  }, 30_000);
+
+  it("starts the packaged Claude Code's subscription sign-in, replacing one still waiting", async () => {
+    const started: Array<{ command: string; args: string[]; kill: ReturnType<typeof vi.fn> }> = [];
+    vi.doMock('node:child_process', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:child_process')>()),
+      spawn: (command: string, args: string[]) => {
+        const child = { command, args, kill: vi.fn(), on: vi.fn() };
+        started.push(child);
+        return child;
+      },
+    }));
+    const { createClaudeAgentDriver } = await import('./claude.js');
+    const driver = createClaudeAgentDriver();
+
+    driver.signIn();
+    driver.signIn();
+
+    expect(started).toHaveLength(2);
+    expect(started[1]!.command).toMatch(/claude-agent-sdk-[\w-]+[\\/]claude(\.exe)?$/);
+    expect(started[1]!.args).toEqual(['auth', 'login', '--claudeai']);
+    expect(started[0]!.kill).toHaveBeenCalledOnce();
+    expect(started[1]!.kill).not.toHaveBeenCalled();
+
+    driver.endSignIn();
+    expect(started[1]!.kill).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Claude models', () => {
+  let configDir: string;
+
+  beforeEach(async () => {
+    configDir = await fs.mkdtemp(join(tmpdir(), 'cdk-claude-config-'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir);
+    vi.stubEnv('ANTHROPIC_API_KEY', undefined);
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', undefined);
+    vi.resetModules();
+  });
+
+  afterEach(async () => {
+    vi.doUnmock('@anthropic-ai/claude-agent-sdk');
+    vi.doUnmock('node:child_process');
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    await fs.rm(configDir, { recursive: true, force: true });
+  });
+
+  it('lists no models while the packaged Claude Code is signed out', async () => {
+    const { createClaudeAgentDriver } = await import('./claude.js');
+
+    expect(await createClaudeAgentDriver().models()).toEqual([]);
+  }, 30_000);
+
+  it("lists the packaged Claude Code's models when signed in, with the default model as an alias's full id", async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-not-a-real-key');
+    const { createClaudeAgentDriver, DEFAULT_MODEL } = await import('./claude.js');
+    const { findModel } = await import('../services/settings.js');
+
+    const models = await createClaudeAgentDriver().models();
+
+    expect(models.length).toBeGreaterThan(0);
+    expect(findModel(models, DEFAULT_MODEL)).toMatchObject({ id: 'sonnet', resolvesTo: DEFAULT_MODEL, efforts: expect.arrayContaining(['low', 'high']) });
+  }, 60_000);
+
+  it('lists the models once, and again after a sign-in ends', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-not-a-real-key');
+    const listed: string[] = [];
+    vi.doMock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>()),
+      query: () => ({
+        supportedModels: async () => {
+          listed.push('listed');
+          return [{ value: `model-${listed.length}`, displayName: 'Model', description: 'A model' }];
+        },
+        close: () => {},
+      }),
+    }));
+    let endSignIn!: () => void;
+    vi.doMock('node:child_process', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:child_process')>()),
+      spawn: () => ({
+        kill: vi.fn(),
+        on: (event: string, listener: () => void) => {
+          if (event === 'exit') endSignIn = listener;
+        },
+      }),
+    }));
+    const { createClaudeAgentDriver } = await import('./claude.js');
+    const driver = createClaudeAgentDriver();
+
+    expect((await driver.models())[0]!.id).toBe('model-1');
+    expect((await driver.models())[0]!.id).toBe('model-1');
+    driver.signIn();
+    endSignIn();
+
+    expect((await driver.models())[0]!.id).toBe('model-2');
+    expect(listed).toHaveLength(2);
+  }, 30_000);
 });
 
 describe('confineToWorkspace', () => {

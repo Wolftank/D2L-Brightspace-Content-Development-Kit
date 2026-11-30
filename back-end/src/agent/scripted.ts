@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { KIT_DIR } from '../kit.js';
+import type { AgentSettings, BuildableAvenue, BuildSuggestion, ModelOption } from '@cdk/contract';
+import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
 import { toolCategory } from './progress.js';
 import type {
   AgentDriver,
@@ -9,6 +10,8 @@ import type {
   AgentTurn,
   ProbeResult,
   SessionRequest,
+  ToolResult,
+  ToolServerSpec,
   TurnErrorCode,
   TurnInput,
   TurnLimits,
@@ -41,8 +44,24 @@ const FAILURES: Partial<Record<Scenario, { code: TurnErrorCode; message: string 
 const LONG_STEP_MS = 20_000;
 
 const SESSION_ID = 'scripted-session';
-const STARTER_DIR = join(KIT_DIR, 'skills', 'd2l-scorm-package', 'assets', 'starter');
+
+/** The scripted agent's default model, which the `standard` model resolves to. */
+export const SCRIPTED_DEFAULT_MODEL = 'scripted-standard-1';
+
+/** The models the scripted agent reports: an alias with every effort level, an alias with two, and a model with only the default effort. */
+export const SCRIPTED_MODELS: ModelOption[] = [
+  {
+    id: 'standard',
+    resolvesTo: SCRIPTED_DEFAULT_MODEL,
+    name: 'Standard',
+    description: 'A scripted model with every effort level',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  { id: 'quick', resolvesTo: 'scripted-quick-1', name: 'Quick', description: 'A scripted model with low and medium effort', efforts: ['low', 'medium'] },
+  { id: 'plain', name: 'Plain', description: 'A scripted model with only the default effort', efforts: [] },
+];
 const TITLE = 'Workplace Safety Training';
+const TOPIC_TITLE = 'Lab Safety Orientation';
 
 const STARTER_QUESTIONS = [
   "{ q: 'Replace this question.', opts: ['Right answer', 'Wrong answer'], correct: 0 }",
@@ -71,6 +90,20 @@ const COMPLETED_ON_LOAD = `<script>
 </script>
 `;
 
+/** A file a building scenario writes into out/, and the id of the tool call that writes it. */
+interface ScenarioFile {
+  name: string;
+  callId: string;
+  text: string;
+}
+
+const TOPIC_INTRO = 'Read the checklist below before your first lab session.';
+const TOPIC_NOTES = 'Walk the class to the eye-wash station and the fire blanket during the first session.';
+const TOPIC_FOLLOW_UP_NOTES = `${TOPIC_NOTES} Check that every student has signed the safety contract before they handle chemicals.`;
+
+/** Loads the starter's data with a static script tag, which the QA gate rejects for a topic. */
+const STATIC_DATA_SCRIPT = '<script src="data.js"></script>\n</head>';
+
 const REPLIES: Record<BuildingScenario, string> = {
   ok:
     'I built a five-question multiple-choice practice set on workplace safety. ' +
@@ -84,23 +117,62 @@ const REPLIES: Record<BuildingScenario, string> = {
     'The revised version now has seven questions and passed the check.',
 };
 
-let filesByScenario: Promise<Record<BuildingScenario, { html: string; manifest: string }>> | undefined;
+const TOPIC_REPLIES: Record<BuildingScenario, string> = {
+  ok:
+    'I built a lab safety orientation page. Students read the safety checklist and can mark it as read, ' +
+    'and instructors also see notes for running the first session.',
+  'qa-fail':
+    'I built the page, but the check found a problem: it loads its data with a plain script tag, ' +
+    'which some courses ignore, so students could see an empty page.',
+  'follow-up':
+    'I added a reminder about the safety contract to the instructor notes. The revised version passed the check.',
+};
 
-/** The SCORM files each building scenario writes, made from the kit's starter on first use. */
-function scenarioFiles(): Promise<Record<BuildingScenario, { html: string; manifest: string }>> {
-  filesByScenario ??= makeScenarioFiles();
-  return filesByScenario;
+const filesByAvenue: Partial<Record<BuildableAvenue, Promise<Record<BuildingScenario, ScenarioFile[]>>>> = {};
+
+/** The files each building scenario writes for `avenue`, made from the kit's starter on first use. */
+function scenarioFiles(avenue: BuildableAvenue): Promise<Record<BuildingScenario, ScenarioFile[]>> {
+  filesByAvenue[avenue] ??= avenue === 'topic' ? makeTopicFiles() : makeScormFiles();
+  return filesByAvenue[avenue];
 }
 
-async function makeScenarioFiles(): Promise<Record<BuildingScenario, { html: string; manifest: string }>> {
-  const read = async (name: string) => (await readFile(join(STARTER_DIR, name), 'utf8')).replace(/\r\n/g, '\n');
-  const [starterHtml, starterManifest] = await Promise.all([read('index.html'), read('imsmanifest.xml')]);
+/** The starter file `name` of the skill that builds `avenue`, with Unix line endings. */
+async function readStarter(avenue: BuildableAvenue, name: string): Promise<string> {
+  const text = await readFile(join(KIT_DIR, 'skills', AVENUE_SKILL[avenue], 'assets', 'starter', name), 'utf8');
+  return text.replace(/\r\n/g, '\n');
+}
+
+async function makeScormFiles(): Promise<Record<BuildingScenario, ScenarioFile[]>> {
+  const [starterHtml, starterManifest] = await Promise.all([readStarter('scorm', 'index.html'), readStarter('scorm', 'imsmanifest.xml')]);
   const manifest = replaceRequired(starterManifest, 'RENAME ME', TITLE);
   const html = replaceRequired(replaceRequired(starterHtml, 'RENAME ME', TITLE), questionsBlock(STARTER_QUESTIONS), questionsBlock(QUESTIONS));
+  const files = (indexHtml: string): ScenarioFile[] => [
+    { name: 'index.html', callId: 'write-index', text: indexHtml },
+    { name: 'imsmanifest.xml', callId: 'write-manifest', text: manifest },
+  ];
   return {
-    ok: { html, manifest },
-    'qa-fail': { html: replaceRequired(html, '</body>', `${COMPLETED_ON_LOAD}</body>`), manifest },
-    'follow-up': { html: replaceRequired(html, questionsBlock(QUESTIONS), questionsBlock(FOLLOW_UP_QUESTIONS)), manifest },
+    ok: files(html),
+    'qa-fail': files(replaceRequired(html, '</body>', `${COMPLETED_ON_LOAD}</body>`)),
+    'follow-up': files(replaceRequired(html, questionsBlock(QUESTIONS), questionsBlock(FOLLOW_UP_QUESTIONS))),
+  };
+}
+
+async function makeTopicFiles(): Promise<Record<BuildingScenario, ScenarioFile[]>> {
+  const starterHtml = await readStarter('topic', 'index.html');
+  const html = replaceRequired(
+    replaceRequired(
+      replaceRequired(starterHtml, 'RENAME ME', TOPIC_TITLE),
+      'Replace this with your activity. The wiring below is the part worth keeping.',
+      TOPIC_INTRO,
+    ),
+    'Notes, exemplars or marking guidance go here.',
+    TOPIC_NOTES,
+  );
+  const files = (indexHtml: string): ScenarioFile[] => [{ name: 'index.html', callId: 'write-index', text: indexHtml }];
+  return {
+    ok: files(html),
+    'qa-fail': files(replaceRequired(html, '</head>', STATIC_DATA_SCRIPT)),
+    'follow-up': files(replaceRequired(html, TOPIC_NOTES, TOPIC_FOLLOW_UP_NOTES)),
   };
 }
 
@@ -117,7 +189,7 @@ function questionsBlock(questions: string[]): string {
  *   instead of silently writing the wrong files.
  */
 function replaceRequired(text: string, from: string, to: string): string {
-  if (!text.includes(from)) throw new Error(`The SCORM starter no longer contains: ${from.slice(0, 60)}`);
+  if (!text.includes(from)) throw new Error(`The kit's starter no longer contains: ${from.slice(0, 60)}`);
   return text.split(from).join(to);
 }
 
@@ -145,14 +217,66 @@ function splitIntoChunks(text: string, maxLen: number): string[] {
   return chunks;
 }
 
+/** A message that makes the scripted agent pick a content topic for a project with no avenue. */
+const ASKS_FOR_TOPIC = /student and instructor views|content topic/i;
+
+/** A message that makes the scripted agent record `SUGGESTIONS`, the phrase the front end's stub answers the same way. */
+const ASKS_FOR_SUGGESTIONS = 'with design suggestions';
+
+/** The suggestions the scripted agent records, the same as the front end's stub. */
+export const SUGGESTIONS: BuildSuggestion[] = [
+  {
+    framework: 'tilt',
+    principle: 'Criteria',
+    suggestion: 'Show an example of a strong response before the activity.',
+    reason: 'Students can compare their work with the criteria before submitting.',
+  },
+  {
+    framework: 'udl',
+    principle: 'Action & Expression',
+    suggestion: 'Let students explain their answer in writing or with a labeled diagram.',
+    reason: 'Multiple response formats give students more ways to show what they know.',
+  },
+];
+
+/** The sentence a reply adds about recorded suggestions. */
+const SUGGESTIONS_SENTENCE = 'I left two optional design suggestions on the build card.';
+
+/** The sentence that opens the reply of a turn that picked the avenue. */
+const PICK_REASONS: Record<BuildableAvenue, string> = {
+  scorm: 'I made this a SCORM package so scores reach the gradebook.',
+  topic: 'I made this a content topic so students and instructors can have separate views.',
+};
+
+/** Calls the session's `cdk` tool `name`, as an agent would. */
+function callTool(tools: ToolServerSpec, name: string, input: Record<string, unknown> = {}): Promise<ToolResult> {
+  const tool = tools.tools.find((def) => def.name === name);
+  if (!tool) throw new Error(`The session has no ${name} tool`);
+  return tool.handler(input);
+}
+
+/** The project's avenue as `get_project` reports it: null before one is set. */
+async function projectAvenue(tools: ToolServerSpec): Promise<BuildableAvenue | null> {
+  const { avenue } = JSON.parse((await callTool(tools, 'get_project')).content) as { avenue: BuildableAvenue | null };
+  return avenue;
+}
+
+/** How the scripted agent describes building from each avenue's starter. */
+const BUILDING_STATUS: Record<BuildableAvenue, string> = {
+  scorm: 'Building from the SCORM starter',
+  topic: 'Building from the content-topic starter',
+};
+
 async function* runScenario(
-  scenario: Scenario,
+  text: string,
+  tools: ToolServerSpec,
   outDir: string,
   signal: AbortSignal,
   resolveResult: (result: TurnResult) => void,
   sessionId: string,
 ): AsyncGenerator<AgentEvent> {
   try {
+    const scenario = scenarioFor(text);
     const failure = FAILURES[scenario];
     if (failure) {
       yield { kind: 'status', text: 'Connecting to the agent', category: 'other' };
@@ -165,31 +289,46 @@ async function* runScenario(
     yield { kind: 'status', text: 'Reading the request', category: 'reading' };
     await delay(400, signal);
 
+    const stored = await projectAvenue(tools);
+    const avenue = stored ?? (ASKS_FOR_TOPIC.test(text) ? 'topic' : 'scorm');
+    if (!stored) {
+      const name = `mcp__${tools.name}__set_format`;
+      yield { kind: 'tool_start', callId: 'set-format', name, summary: 'Setting the format', category: toolCategory(name, {}) };
+      await callTool(tools, 'set_format', { format: avenue });
+      yield { kind: 'tool_end', callId: 'set-format', ok: true };
+    }
+
+    const suggests = text.includes(ASKS_FOR_SUGGESTIONS);
+    if (suggests) {
+      const name = `mcp__${tools.name}__record_suggestions`;
+      yield { kind: 'tool_start', callId: 'record-suggestions', name, summary: 'Noting suggestions', category: toolCategory(name, {}) };
+      await callTool(tools, 'record_suggestions', { suggestions: SUGGESTIONS });
+      yield { kind: 'tool_end', callId: 'record-suggestions', ok: true };
+    }
+
     if (scenario === 'cancelled') {
-      yield { kind: 'status', text: 'Building from the SCORM starter', category: 'building' };
+      yield { kind: 'status', text: BUILDING_STATUS[avenue], category: 'building' };
       await delay(200, signal);
       resolveResult({ status: 'cancelled', sessionId, text: '', usage: { inputTokens: 800, outputTokens: 100, costUsd: 0.005, steps: 1 } });
       return;
     }
 
-    yield { kind: 'status', text: 'Building from the SCORM starter', category: 'building' };
+    yield { kind: 'status', text: BUILDING_STATUS[avenue], category: 'building' };
     await delay(scenario === 'long-step' ? LONG_STEP_MS : 800, signal);
 
     const building: BuildingScenario = scenario === 'qa-fail' || scenario === 'follow-up' ? scenario : 'ok';
-    const { html, manifest } = (await scenarioFiles())[building];
+    const files = (await scenarioFiles(avenue))[building];
     await mkdir(outDir, { recursive: true });
 
-    yield { kind: 'tool_start', callId: 'write-index', name: 'Write', summary: 'Writing index.html', category: toolCategory('Write', {}) };
-    await writeFile(join(outDir, 'index.html'), html, 'utf8');
-    await delay(200, signal);
-    yield { kind: 'tool_end', callId: 'write-index', ok: true };
+    for (const file of files) {
+      yield { kind: 'tool_start', callId: file.callId, name: 'Write', summary: `Writing ${file.name}`, category: toolCategory('Write', {}) };
+      await writeFile(join(outDir, file.name), file.text, 'utf8');
+      await delay(200, signal);
+      yield { kind: 'tool_end', callId: file.callId, ok: true };
+    }
 
-    yield { kind: 'tool_start', callId: 'write-manifest', name: 'Write', summary: 'Writing imsmanifest.xml', category: toolCategory('Write', {}) };
-    await writeFile(join(outDir, 'imsmanifest.xml'), manifest, 'utf8');
-    await delay(200, signal);
-    yield { kind: 'tool_end', callId: 'write-manifest', ok: true };
-
-    const reply = REPLIES[building];
+    const built = (avenue === 'topic' ? TOPIC_REPLIES : REPLIES)[building];
+    const reply = [stored ? '' : PICK_REASONS[avenue], built, suggests ? SUGGESTIONS_SENTENCE : ''].filter(Boolean).join(' ');
     for (const chunk of splitIntoChunks(reply, 60)) {
       yield { kind: 'text_delta', text: chunk };
       await delay(100, signal);
@@ -205,18 +344,18 @@ async function* runScenario(
   }
 }
 
-function createScriptedSession(sessionId: string, workspaceDir: string): AgentSession {
+function createScriptedSession(sessionId: string, workspaceDir: string, tools: ToolServerSpec): AgentSession {
   return {
     get sessionId() {
       return sessionId;
     },
 
-    send(input: TurnInput, _limits: TurnLimits, signal: AbortSignal): AgentTurn {
+    send(input: TurnInput, _settings: AgentSettings, _limits: TurnLimits, signal: AbortSignal): AgentTurn {
       let resolveResult!: (result: TurnResult) => void;
       const result = new Promise<TurnResult>((resolve) => {
         resolveResult = resolve;
       });
-      const events = runScenario(scenarioFor(input.text), join(workspaceDir, 'out'), signal, resolveResult, sessionId);
+      const events = runScenario(input.text, tools, join(workspaceDir, 'out'), signal, resolveResult, sessionId);
       return { events, result };
     },
 
@@ -225,20 +364,35 @@ function createScriptedSession(sessionId: string, workspaceDir: string): AgentSe
 }
 
 /**
- * An agent for development and tests that replays fixed SCORM turns with no
- * AI calls. The marker in the instructor's message picks the scenario; the
- * same scenario always gives the same events and files.
+ * An agent for development and tests that replays fixed turns with no AI
+ * calls. It builds the project's avenue, which it reads with `get_project`.
+ * For a project with none it first sets one with `set_format`: a content
+ * topic when the message mentions a content topic or student and instructor
+ * views, and a SCORM package otherwise. A message asking for the turn
+ * "with design suggestions" records `SUGGESTIONS`. The marker in the instructor's
+ * message picks the scenario; the same scenario always gives the same events
+ * and files. It reports `SCRIPTED_MODELS` as the models it can use.
  */
 export function createScriptedAgentDriver(): AgentDriver {
   return {
     name: 'scripted',
 
-    async probe(): Promise<ProbeResult> {
-      return { ok: true, version: 'scripted' };
+    defaultModel: SCRIPTED_DEFAULT_MODEL,
+
+    async models() {
+      return SCRIPTED_MODELS;
     },
 
+    async probe(): Promise<ProbeResult> {
+      return { ok: true };
+    },
+
+    signIn() {},
+
+    endSignIn() {},
+
     async open(req: SessionRequest): Promise<AgentSession> {
-      return createScriptedSession(req.sessionId ?? SESSION_ID, req.workspaceDir);
+      return createScriptedSession(req.sessionId ?? SESSION_ID, req.workspaceDir, req.tools);
     },
   };
 }

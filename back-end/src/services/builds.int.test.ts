@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
+import type { BuildSuggestion } from '@cdk/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromBufferPromise } from 'yauzl';
 import { createBuildsRepo, type BuildsRepo } from '../db/builds.js';
@@ -19,6 +20,12 @@ import { createWorkspaceService, type WorkspaceService } from './workspaces.js';
 import { captureLog, type LogRecord } from '../test/log.js';
 
 const BAD_SCORM = join(KIT_DIR, 'qa', 'lint', 'fixtures', 'bad-scorm');
+const BAD_TOPIC = join(KIT_DIR, 'qa', 'lint', 'fixtures', 'bad-topic');
+
+const SUGGESTIONS: BuildSuggestion[] = [
+  { framework: 'tilt', principle: 'Criteria', suggestion: 'Show what a strong answer includes.', reason: 'Students do better when they see the criteria before they start.' },
+  { framework: 'udl', principle: 'Representation', suggestion: 'Add a labeled diagram beside the text.', reason: 'More than one way to present the content reaches more students.' },
+];
 
 describe('build service', () => {
   let dataDir: string;
@@ -63,8 +70,8 @@ describe('build service', () => {
     events = createEventService(createEventsRepo(db));
     workspaces = createWorkspaceService({ dataDir });
     ownerId = createUsersRepo(db).ensureLocalUser().id;
-    projectId = createProjectsRepo(db).create({ id: 'project-1', ownerId, title: 'Cell division practice' }).id;
-    await workspaces.create(projectId);
+    projectId = createProjectsRepo(db).create({ id: 'project-1', ownerId, title: 'Cell division practice', avenue: 'scorm' }).id;
+    await workspaces.create(projectId, 'scorm');
     builds = createService();
   });
 
@@ -81,7 +88,29 @@ describe('build service', () => {
       expect(build.qa?.passed).toBe(true);
     });
 
-    it('produces a failed build with findings, explanations included, for fixtures/bad-scorm', async () => {
+    it('stores no suggestions when given none', async () => {
+      expect((await builds.create(projectId)).suggestions).toEqual([]);
+    });
+
+    it('keeps its suggestions from build.created on, with the QA result and status a build without them gets', async () => {
+      await replaceOutput(BAD_SCORM);
+      const payloads: unknown[] = [];
+      events.subscribe(projectId, (event) => payloads.push(event.payload));
+
+      const without = await builds.create(projectId);
+      const withSuggestions = await builds.create(projectId, 'turn-2', SUGGESTIONS);
+
+      expect(withSuggestions.suggestions).toEqual(SUGGESTIONS);
+      expect(buildsRepo.get(withSuggestions.id)?.suggestions).toEqual(SUGGESTIONS);
+      expect(payloads.slice(2)).toMatchObject([{ build: { status: 'checking', suggestions: SUGGESTIONS } }, { build: { suggestions: SUGGESTIONS } }]);
+      expect({ status: withSuggestions.status, qa: withSuggestions.qa, error: withSuggestions.error }).toEqual({
+        status: without.status,
+        qa: without.qa,
+        error: without.error,
+      });
+    });
+
+    it('produces a failed build with findings, each with its `because` and its explanation, for fixtures/bad-scorm', async () => {
       await replaceOutput(BAD_SCORM);
 
       const build = await builds.create(projectId);
@@ -92,6 +121,7 @@ describe('build service', () => {
       const manifestFinding = build.qa?.findings.find((f) => f.rule === 'scorm/manifest');
       expect(manifestFinding).toMatchObject({ severity: 'error', file: 'imsmanifest.xml', line: null });
       expect(manifestFinding?.because).toEqual(expect.any(String));
+      expect(manifestFinding?.explanation).toMatch(/^D2L may refuse this activity/);
     });
 
     it('assigns versions 1, 2, 3 and keeps each version’s files', async () => {
@@ -129,7 +159,7 @@ describe('build service', () => {
       const build = await builds.create(projectId);
 
       expect(build.outputHash).toBe(outputHash);
-      expect({ ...builds.latest(projectId), pedagogy: null }).toEqual(build);
+      expect(builds.latest(projectId)).toEqual(build);
     });
 
     it('gives concurrent builds of one project distinct versions', async () => {
@@ -169,7 +199,7 @@ describe('build service', () => {
         pass: true,
         errorCount: 0,
         findings: [
-          { rule: 'a11y/alt', severity: 'warn', file: 'index.html', line: 12, message: 'm', because: 'b', unverified: true },
+          { rule: 'a11y/alt', severity: 'warn', file: 'index.html', line: 12, message: 'm', because: 'b', explanation: 'e', unverified: true },
         ],
       };
       const service = await withStubGate(`process.stdout.write(${JSON.stringify(JSON.stringify(report))});`);
@@ -179,7 +209,7 @@ describe('build service', () => {
       expect(build.status).toBe('ready');
       expect(build.qa).toEqual({
         passed: true,
-        findings: [{ rule: 'a11y/alt', severity: 'warn', file: 'index.html', line: 12, message: 'm', because: 'b' }],
+        findings: [{ rule: 'a11y/alt', severity: 'warn', file: 'index.html', line: 12, message: 'm', because: 'b', explanation: 'e' }],
       });
     });
 
@@ -239,6 +269,74 @@ describe('build service', () => {
     });
   });
 
+  describe('a content topic', () => {
+    const topicId = 'topic-1';
+
+    beforeEach(async () => {
+      createProjectsRepo(db).create({ id: topicId, ownerId, title: 'Campus map', avenue: 'topic' });
+      await workspaces.create(topicId, 'topic');
+    });
+
+    it('builds the content-topic starter as a ready topic build, checked with the topic rules', async () => {
+      const build = await builds.create(topicId, 'turn-1');
+
+      expect(build).toMatchObject({ projectId: topicId, version: 1, status: 'ready', avenue: 'topic', error: null });
+      expect(build.qa?.passed).toBe(true);
+      expect(build.qa?.findings.filter((f) => f.rule.startsWith('scorm/'))).toEqual([]);
+    });
+
+    it('fails a topic build with qa_failed and the topic findings for fixtures/bad-topic', async () => {
+      const outDir = join(workspaces.pathFor(topicId), 'out');
+      await fs.rm(outDir, { recursive: true });
+      await fs.cp(BAD_TOPIC, outDir, { recursive: true });
+
+      const build = await builds.create(topicId);
+
+      expect(build).toMatchObject({ status: 'failed', avenue: 'topic', error: { code: 'qa_failed', nextStep: 'ask_for_fix' } });
+      const rules = build.qa?.findings.map((f) => f.rule);
+      expect(rules).toEqual(expect.arrayContaining(['topic/no-static-script-src', 'shared/missing-assets']));
+      expect(rules?.filter((rule) => rule.startsWith('scorm/'))).toEqual([]);
+    });
+
+    it("zips a ready topic's files at the root, named after its title and version", async () => {
+      const build = await builds.create(topicId);
+
+      const { filename, stream } = await builds.download(ownerId, build.id);
+
+      expect(filename).toBe('campus-map-v1.zip');
+      expect((await zipEntryNames(stream)).sort()).toEqual(['data.js', 'index.html']);
+    });
+
+    it('refuses a topic build missing a file its page references', async () => {
+      const build = await builds.create(topicId);
+      await fs.rm(join(workspaces.buildPathFor(topicId, '1'), 'data.js'));
+
+      await expect(builds.download(ownerId, build.id)).rejects.toMatchObject(new BuildIncomplete(['data.js']));
+    });
+
+    it('refuses a topic that failed the QA gate', async () => {
+      const outDir = join(workspaces.pathFor(topicId), 'out');
+      await fs.rm(outDir, { recursive: true });
+      await fs.cp(BAD_TOPIC, outDir, { recursive: true });
+      const build = await builds.create(topicId);
+
+      await expect(builds.download(ownerId, build.id)).rejects.toThrow(BuildFailed);
+    });
+
+    it('checks a topic output in place with the topic rules', async () => {
+      await expect(builds.checkOutput(topicId)).resolves.toMatchObject({ qa: { passed: true } });
+    });
+  });
+
+  it('refuses to build or check a project whose avenue CDK cannot build, storing no build', async () => {
+    createProjectsRepo(db).create({ id: 'no-avenue', ownerId, title: 'Untitled' });
+    await workspaces.create('no-avenue', 'scorm');
+
+    await expect(builds.create('no-avenue')).rejects.toThrow('which CDK cannot build');
+    await expect(builds.checkOutput('no-avenue')).rejects.toThrow('which CDK cannot build');
+    expect(builds.latest('no-avenue')).toBeUndefined();
+  });
+
   describe('failInterrupted', () => {
     it('fails a build left checking and emits build.updated for it', () => {
       const left = buildsRepo.create({ projectId, version: 1, avenue: 'scorm', turnId: 'turn-1' });
@@ -250,7 +348,7 @@ describe('build service', () => {
       const failed = { ...left, status: 'failed', error: { code: 'interrupted', message: 'The app closed before this build was checked.', nextStep: 'send_again' } };
       expect(buildsRepo.get(left.id)).toEqual(failed);
       expect(updates).toMatchObject([{ kind: 'build.updated', turnId: 'turn-1' }]);
-      expect(updates[0]!.payload).toEqual({ build: { ...failed, pedagogy: null } });
+      expect(updates[0]!.payload).toEqual({ build: failed });
     });
   });
 
@@ -280,6 +378,16 @@ describe('build service', () => {
       expect(names).toContain('imsmanifest.xml');
       expect(names).toContain('index.html');
       expect(names).not.toContain('qa.json');
+    });
+
+    it('zips a ready build with suggestions the same as one without', async () => {
+      const without = await builds.create(projectId);
+      const withSuggestions = await builds.create(projectId, undefined, SUGGESTIONS);
+
+      expect(withSuggestions.status).toBe('ready');
+      expect(await zipEntryNames((await builds.download(ownerId, withSuggestions.id)).stream)).toEqual(
+        await zipEntryNames((await builds.download(ownerId, without.id)).stream),
+      );
     });
 
     it('refuses a build that failed', async () => {

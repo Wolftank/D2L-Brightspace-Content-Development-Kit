@@ -18,6 +18,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
+import { fakeDeps } from '../test/deps.js';
 import { createEventService } from '../pipeline/events.js';
 import { createBuildService, type BuildService } from '../services/builds.js';
 import { createProjectService } from '../services/projects.js';
@@ -33,7 +34,7 @@ describe('build routes', () => {
   let deps: Deps;
 
   async function provisionedProject(id: string, ownerId: string, title: string): Promise<void> {
-    await workspaces.create(id);
+    await workspaces.create(id, 'scorm');
     projectsRepo.create({ id, ownerId, title, avenue: 'scorm' });
   }
 
@@ -45,24 +46,12 @@ describe('build routes', () => {
     workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
     builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
-    deps = {
+    deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db) }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db), events }),
       builds,
       events,
-      turns: {
-        start: () => {
-          throw new Error('not used by these tests');
-        },
-      },
-      messages: {
-        list: () => {
-          throw new Error('not used by these tests');
-        },
-      },
-      driver: { name: 'claude', probe: async () => ({ ok: true }) },
-      preview: { origin: 'http://preview.localhost:3000', appOrigin: 'http://127.0.0.1:5173' },
-    };
+    });
 
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     await provisionedProject('mine', ownerId, 'Cell division practice');
@@ -83,7 +72,7 @@ describe('build routes', () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ build, deployments: [] });
       expect(res.body.build.qa.passed).toBe(true);
-      expect(res.body.build.pedagogy).toBeNull();
+      expect(res.body.build.suggestions).toEqual([]);
     });
 
     it("returns 404 for another owner's build and for an unknown id", async () => {
@@ -118,6 +107,21 @@ describe('build routes', () => {
       for await (const entry of zip.eachEntry()) names.push(entry.fileName);
       expect(names).toContain('imsmanifest.xml');
       expect(names).not.toContain('qa.json');
+    });
+
+    it("names a download after the project's title at the time, so a renamed project's next download uses the new title", async () => {
+      const build = await builds.create('mine');
+      expect((await request(createApp(deps)).patch('/api/projects/mine').send({ title: 'Mitosis review' })).status).toBe(200);
+
+      const res = await request(createApp(deps))
+        .get(`/api/builds/${build.id}/download`)
+        .buffer(true)
+        .parse((response, done) => {
+          response.on('data', () => {});
+          response.on('end', () => done(null, null));
+        });
+
+      expect(res.headers['content-disposition']).toBe('attachment; filename="mitosis-review-v1.zip"');
     });
 
     it('releases the zip when the client disconnects mid-download', async () => {
@@ -166,6 +170,19 @@ describe('build routes', () => {
 
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('build_not_ready');
+    });
+
+    it('refuses a topic build missing a file its page references with 409 build_incomplete', async () => {
+      const ownerId = createUsersRepo(db).ensureLocalUser().id;
+      await workspaces.create('topic', 'topic');
+      projectsRepo.create({ id: 'topic', ownerId, title: 'Campus map', avenue: 'topic' });
+      const build = await builds.create('topic');
+      await fs.rm(join(workspaces.buildPathFor('topic', '1'), 'data.js'));
+
+      const res = await request(createApp(deps)).get(`/api/builds/${build.id}/download`);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatchObject({ code: 'build_incomplete', details: { missing: ['data.js'] } });
     });
 
     it("returns 404 for another owner's build, even when it is ready", async () => {

@@ -1,23 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import type { Project as ApiProject, BuildSummary, ProjectListResponse, ProjectResponse } from '@cdk/contract';
+import type { Project as ApiProject, BuildableAvenue, BuildSummary, ProjectListResponse, ProjectResponse } from '@cdk/contract';
 import type { BuildsRepo } from '../db/builds.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { Build, Project } from '../db/schema.js';
 import type { TurnsRepo } from '../db/turns.js';
 import { NotFound } from '../errors.js';
 import { log } from '../log.js';
+import type { EventService } from '../pipeline/events.js';
 import type { WorkspaceService } from './workspaces.js';
 
 export interface CreateProjectInput {
   title: string;
-  avenue: 'scorm' | 'topic';
+  /** Omitted for a project whose avenue the agent picks. */
+  avenue?: BuildableAvenue;
 }
 
 export interface ProjectServiceDeps {
-  projects: Pick<ProjectsRepo, 'create' | 'get' | 'listByOwner'>;
+  projects: Pick<ProjectsRepo, 'create' | 'get' | 'listByOwner' | 'setTitle'>;
   workspaces: Pick<WorkspaceService, 'create' | 'remove'>;
   builds: Pick<BuildsRepo, 'listByProject' | 'latest'>;
   turns: Pick<TurnsRepo, 'findActive'>;
+  events: Pick<EventService, 'append'>;
 }
 
 export interface ProjectService {
@@ -31,6 +34,13 @@ export interface ProjectService {
   get(ownerId: string, id: string): ProjectResponse;
   /** `ownerId`'s projects, most recently used first, each with its latest build. */
   list(ownerId: string): ProjectListResponse;
+  /**
+   * Stores a new title for `ownerId`'s project and emits `project.updated`.
+   * The title must already be trimmed and not blank. Allowed during a turn,
+   * since a turn reads the title when it starts. Throws `NotFound` for an
+   * unknown or another owner's project.
+   */
+  rename(ownerId: string, id: string, title: string): ApiProject;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
@@ -38,7 +48,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     async create(ownerId, { title, avenue }) {
       const id = randomUUID();
       try {
-        await deps.workspaces.create(id, avenue);
+        await deps.workspaces.create(id, avenue ?? null);
         return toApi(deps.projects.create({ id, ownerId, title, avenue }));
       } catch (err) {
         await deps.workspaces.remove(id).catch((removeErr: unknown) => {
@@ -66,6 +76,16 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         }),
       };
     },
+
+    rename(ownerId, id, title) {
+      const project = deps.projects.get(ownerId, id);
+      if (!project) throw new NotFound();
+      const updated = deps.projects.setTitle(id, title);
+      if (!updated) throw new NotFound();
+      log.info({ projectId: id }, 'Project renamed');
+      deps.events.append({ projectId: id, kind: 'project.updated', payload: { project: toApi(updated) } });
+      return toApi(updated);
+    },
   };
 }
 
@@ -73,6 +93,6 @@ function toSummary({ id, version, status, createdAt }: Build): BuildSummary {
   return { id, version, status, createdAt };
 }
 
-function toApi(project: Project): ApiProject {
+export function toApi(project: Project): ApiProject {
   return { ...project, targetCourse: null };
 }
