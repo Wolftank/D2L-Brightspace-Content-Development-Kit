@@ -17,6 +17,7 @@ import { createSuggestionStore } from '../pipeline/suggestions.js';
 import { log } from '../log.js';
 import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
+import { createProjectChanges } from '../services/changes.js';
 import { attachmentFor, createFileService } from '../services/files.js';
 import { createWorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
@@ -331,7 +332,8 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    const changes = createProjectChanges({ turns: createTurnsRepo(db) });
+    const avenues = createAvenueService({ projects, workspaces, changes, events });
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     const project = projects.create({ id: 'live-project', ownerId, title: 'Photosynthesis check', avenue });
     await workspaces.create(project.id, avenue);

@@ -16,6 +16,7 @@ import { createEventService, type EventService } from '../pipeline/events.js';
 import { createSuggestionStore, type SuggestionStore } from '../pipeline/suggestions.js';
 import { createAvenueService, type AvenueService } from '../services/avenues.js';
 import { createBuildService, type BuildService } from '../services/builds.js';
+import { createProjectChanges } from '../services/changes.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from './index.js';
 
@@ -54,7 +55,7 @@ describe('CDK tools', () => {
     workspaces = createWorkspaceService({ dataDir });
     events = createEventService(createEventsRepo(db));
     builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    avenues = createAvenueService({ projects, workspaces, changes: createProjectChanges({ turns: createTurnsRepo(db) }), events });
     suggestions = createSuggestionStore();
   });
 

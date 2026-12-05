@@ -4,6 +4,7 @@ import type { EventService } from './pipeline/events.js';
 import type { PreviewSettings } from './preview/routes.js';
 import type { AvenueService } from './services/avenues.js';
 import type { BuildService } from './services/builds.js';
+import type { ProjectChanges } from './services/changes.js';
 import type { FileService } from './services/files.js';
 import type { MessageService } from './services/messages.js';
 import type { ProjectService } from './services/projects.js';
@@ -14,7 +15,8 @@ import type { TurnService } from './services/turns.js';
 export interface Deps {
   users: UsersRepo;
   projects: ProjectService;
-  avenues: Pick<AvenueService, 'setForOwner' | 'changing'>;
+  avenues: Pick<AvenueService, 'setForOwner'>;
+  changes: Pick<ProjectChanges, 'changing'>;
   turns: TurnService;
   messages: MessageService;
   files: FileService;

@@ -22,6 +22,7 @@ import { createSessionService, type SessionService } from './pipeline/sessions.j
 import { createSuggestionStore } from './pipeline/suggestions.js';
 import { createAvenueService } from './services/avenues.js';
 import { createBuildService, type BuildService } from './services/builds.js';
+import { createProjectChanges } from './services/changes.js';
 import { createFileService } from './services/files.js';
 import { createMessageService } from './services/messages.js';
 import { createProjectService } from './services/projects.js';
@@ -51,7 +52,8 @@ function buildBackEnd(cfg: Config): BackEnd {
   const builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
   const driver = createAgentDriver(cfg.driver);
   const settings = createSettingsService({ settings: createSettingsRepo(db), driver });
-  const avenues = createAvenueService({ projects: projectsRepo, workspaces, turns: turnsRepo, events });
+  const changes = createProjectChanges({ turns: turnsRepo });
+  const avenues = createAvenueService({ projects: projectsRepo, workspaces, changes, events });
   const suggestions = createSuggestionStore();
 
   const sessions = createSessionService({
@@ -79,6 +81,7 @@ function buildBackEnd(cfg: Config): BackEnd {
     settings,
     projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events }),
     avenues,
+    changes,
     turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner }),
     messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
     files: createFileService({ projects: projectsRepo, files: filesRepo, workspaces }),
