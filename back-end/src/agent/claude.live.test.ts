@@ -637,7 +637,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         'Build a five-question multiple-choice practice quiz for students to take before they write the attached lab report. Their best score should go to the gradebook.',
         [attachmentFor(file, join(workspaceDir, 'files'))],
       );
-      const first = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const first = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Version 1 suggestions: ${JSON.stringify(first.suggestions, null, 2)}`);
       expect(first).toMatchObject({ status: 'ready', qa: { passed: true } });
       expect(first.suggestions.length).toBeLessThanOrEqual(3);
@@ -649,7 +649,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
       const fresh = await reopen(null);
       await request(fresh, "Thanks, but I don't want any of the suggested changes. Make the quiz six questions instead of five.");
-      const second = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const second = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Version 2 suggestions: ${JSON.stringify(second.suggestions, null, 2)}`);
       expect(second).toMatchObject({ version: 2, status: 'ready', qa: { passed: true } });
       expect(pairs(second.suggestions).filter((pair) => pairs(first.suggestions).includes(pair))).toEqual([]);
@@ -665,7 +665,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         'Build a page that presents the attached lab report assignment to students as written, with its purpose, its steps, and how it will be graded.',
         [attachmentFor(file, join(workspaceDir, 'files'))],
       );
-      const build = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const build = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Suggestions: ${JSON.stringify(build.suggestions, null, 2)}`);
       expect(build).toMatchObject({ status: 'ready', qa: { passed: true } });
       expect(build.suggestions.filter(({ framework }) => framework === 'tilt')).toEqual([]);

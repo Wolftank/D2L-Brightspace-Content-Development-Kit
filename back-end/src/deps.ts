@@ -8,6 +8,7 @@ import type { ProjectChanges } from './services/changes.js';
 import type { FileService } from './services/files.js';
 import type { MessageService } from './services/messages.js';
 import type { ProjectService } from './services/projects.js';
+import type { RestoreService } from './services/restores.js';
 import type { SettingsService } from './services/settings.js';
 import type { TurnService } from './services/turns.js';
 
@@ -21,6 +22,7 @@ export interface Deps {
   messages: MessageService;
   files: FileService;
   builds: Pick<BuildService, 'get' | 'download' | 'previewFile'>;
+  restores: RestoreService;
   events: EventService;
   settings: Pick<SettingsService, 'withModels' | 'update'>;
   driver: Pick<AgentDriver, 'name' | 'probe' | 'signIn'>;

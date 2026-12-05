@@ -251,7 +251,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     if (outputHash === (latest ? latest.outputHash : startHash)) return;
     if (!(await deps.builds.canBuild(turn.projectId))) return;
     feed.status('Checking your build', 'checking');
-    await deps.builds.create(turn.projectId, turn.id, suggestions);
+    await deps.builds.create(turn.projectId, { turnId: turn.id, suggestions });
   }
 
   async function run(turn: RunningTurn, controller: AbortController): Promise<FinishTurnInput> {

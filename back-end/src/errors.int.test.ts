@@ -27,7 +27,7 @@ describe('errorHandler', () => {
 
     expect(res.status).toBe(409);
     expect(res.body).toEqual({
-      error: { code: 'build_not_ready', message: "This build isn't ready to download.", nextStep: 'try_later' },
+      error: { code: 'build_not_ready', message: "This build isn't ready yet.", nextStep: 'try_later' },
     });
   });
 
@@ -36,7 +36,7 @@ describe('errorHandler', () => {
 
     expect(res.status).toBe(409);
     expect(res.body).toEqual({
-      error: { code: 'build_failed', message: "This build failed, so it can't be downloaded.", nextStep: 'ask_for_fix' },
+      error: { code: 'build_failed', message: "This build failed, so it can't be downloaded or restored.", nextStep: 'ask_for_fix' },
     });
   });
 

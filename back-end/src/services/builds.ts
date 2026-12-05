@@ -14,7 +14,7 @@ import { BuildFailed, BuildIncomplete, BuildNotFound, BuildNotReady, NotFound } 
 import { buildableAvenue, KIT_DIR, pickedAvenue } from '../kit.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
-import type { WorkspaceService } from './workspaces.js';
+import { QA_REPORT_FILE, type WorkspaceService } from './workspaces.js';
 
 const kitRequire = createRequire(import.meta.url);
 
@@ -25,7 +25,6 @@ interface MissingAssetsRule {
 }
 
 const MANIFEST = 'imsmanifest.xml';
-const QA_REPORT_FILE = 'qa.json';
 const DEFAULT_GATE_TIMEOUT_MS = 60_000;
 const GATE_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -83,19 +82,32 @@ export interface BuildDownload {
   cancel(): void;
 }
 
+/** What a build records besides the output it holds. */
+export interface BuildDetails {
+  /** The turn whose changes the build holds. */
+  turnId?: string;
+  /** The agent's suggestions for the build. */
+  suggestions?: BuildSuggestion[];
+  /** The earlier version the build restores. */
+  restoredFromVersion?: number;
+}
+
 export interface BuildService {
   /**
    * Stores the next build version as `checking`, copies the project's output
    * into it, runs the QA gate for the project's avenue on the copy, and
-   * returns the finished build. The build keeps `suggestions`, which never
+   * returns the finished build. The build keeps `details`, which never
    * affect its status or QA report.
    * Emits `build.created` once the build is stored, and `build.updated` once
    * its final status is stored. A failed copy finishes the build as `failed`.
    */
-  create(projectId: string, turnId?: string, suggestions?: BuildSuggestion[]): Promise<ApiBuild>;
+  create(projectId: string, details?: BuildDetails): Promise<ApiBuild>;
 
   /** The build, if it belongs to one of `ownerId`'s projects; otherwise throws `BuildNotFound`. */
   get(ownerId: string, buildId: string): ApiBuild;
+
+  /** `get`, for a `ready` build. Throws `BuildNotReady` while the build is `checking` and `BuildFailed` when it failed. */
+  getReady(ownerId: string, buildId: string): ApiBuild;
 
   /** Unscoped lookup of the project's highest build version, for pipeline code acting on a project a route has already authorized. */
   latest(projectId: string): Build | undefined;
@@ -251,6 +263,18 @@ export function createBuildService(deps: BuildServiceDeps): BuildService {
     return { build, project };
   }
 
+  /** `owned`, for a `ready` build; otherwise throws `BuildFailed` or `BuildNotReady`. */
+  function ownedReady(ownerId: string, buildId: string): { build: Build; project: Project } {
+    const found = owned(ownerId, buildId);
+    if (found.build.status === 'failed') {
+      throw new BuildFailed();
+    }
+    if (found.build.status !== 'ready') {
+      throw new BuildNotReady();
+    }
+    return found;
+  }
+
   async function copyAndCheck(projectId: string, version: number, avenue: BuildableAvenue, logger: Logger): Promise<FinishBuildInput> {
     let buildDir: string;
     let outputHash: string;
@@ -268,12 +292,13 @@ export function createBuildService(deps: BuildServiceDeps): BuildService {
     }
   }
 
-  async function create(projectId: string, turnId?: string, suggestions: BuildSuggestion[] = []): Promise<ApiBuild> {
+  async function create(projectId: string, details: BuildDetails = {}): Promise<ApiBuild> {
+    const { turnId } = details;
     const avenue = buildableAvenue(projectById(projectId));
     // No await between choosing the version and storing the row, so concurrent
     // calls never pick the same version and a failed copy uses its version up.
     const version = deps.builds.nextVersion(projectId);
-    const build = deps.builds.create({ projectId, version, avenue, turnId, suggestions });
+    const build = deps.builds.create({ projectId, version, avenue, ...details });
     deps.events.append({ projectId, turnId, kind: 'build.created', payload: { build } });
     const buildLog = log.child({ projectId, turnId, buildId: build.id });
     buildLog.info({ version }, 'Build created');
@@ -301,13 +326,7 @@ export function createBuildService(deps: BuildServiceDeps): BuildService {
   }
 
   async function download(ownerId: string, buildId: string): Promise<BuildDownload> {
-    const { build, project } = owned(ownerId, buildId);
-    if (build.status === 'failed') {
-      throw new BuildFailed();
-    }
-    if (build.status !== 'ready') {
-      throw new BuildNotReady();
-    }
+    const { build, project } = ownedReady(ownerId, buildId);
 
     const buildDir = deps.workspaces.buildPathFor(build.projectId, String(build.version));
     const missing = build.avenue === 'scorm' ? await missingManifestFiles(buildDir) : missingReferences(buildDir);
@@ -359,6 +378,7 @@ export function createBuildService(deps: BuildServiceDeps): BuildService {
   return {
     create,
     get: (ownerId, buildId) => owned(ownerId, buildId).build,
+    getReady: (ownerId, buildId) => ownedReady(ownerId, buildId).build,
     latest: (projectId) => deps.builds.latest(projectId),
     listByProject: (projectId) => deps.builds.listByProject(projectId),
     canBuild,

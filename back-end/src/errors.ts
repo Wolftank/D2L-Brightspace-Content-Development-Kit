@@ -59,18 +59,18 @@ export class BuildNotFound extends Error {
   }
 }
 
-/** A download was requested for a build that is still being checked. */
+/** A download or a restore was requested for a build that is still being checked. */
 export class BuildNotReady extends Error {
   constructor() {
-    super('Only a ready build can be downloaded; this build is still being checked');
+    super('Only a ready build can be downloaded or restored; this build is still being checked');
     this.name = 'BuildNotReady';
   }
 }
 
-/** A download was requested for a build that failed. */
+/** A download or a restore was requested for a build that failed. */
 export class BuildFailed extends Error {
   constructor() {
-    super('A failed build cannot be downloaded');
+    super('A failed build cannot be downloaded or restored');
     this.name = 'BuildFailed';
   }
 }
@@ -123,8 +123,8 @@ export const API_ERRORS = {
   turn_not_found: { status: 404, message: "This request doesn't exist.", nextStep: 'send_again' },
   turn_active: { status: 409, message: 'A request is already running for this project.', nextStep: 'wait' },
   project_changing: { status: 409, message: 'This project is being changed.', nextStep: 'wait' },
-  build_not_ready: { status: 409, message: "This build isn't ready to download.", nextStep: 'try_later' },
-  build_failed: { status: 409, message: "This build failed, so it can't be downloaded.", nextStep: 'ask_for_fix' },
+  build_not_ready: { status: 409, message: "This build isn't ready yet.", nextStep: 'try_later' },
+  build_failed: { status: 409, message: "This build failed, so it can't be downloaded or restored.", nextStep: 'ask_for_fix' },
   build_incomplete: { status: 409, message: 'This build is missing files it needs.', nextStep: 'send_again' },
   file_not_accepted: {
     status: 422,

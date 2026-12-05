@@ -30,6 +30,7 @@ export function fakeDeps(used: Partial<Deps> = {}): Deps {
     turns: { start: unused, cancel: unused },
     messages: { list: unused },
     builds: { get: unused, download: unused, previewFile: unused },
+    restores: { restore: unused },
     events: { append: unused, after: unused, subscribe: unused },
     settings: { withModels: unused, update: unused },
     files: { upload: unused, list: unused },

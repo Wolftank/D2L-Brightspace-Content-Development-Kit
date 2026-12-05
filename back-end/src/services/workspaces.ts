@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { BuildableAvenue } from '@cdk/contract';
 import { WorkspaceMissing } from '../errors.js';
 import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
+
+/** The QA report's file in a build version's directory, beside the files copied from `out/`. */
+export const QA_REPORT_FILE = 'qa.json';
 
 // Windows can hold a file open for a moment (the preview server, antivirus)
 // right after it was written. Three attempts, 100ms apart, clears that
@@ -56,6 +59,9 @@ export interface WorkspaceService {
    * overwrite an existing build version.
    */
   copyOutput(projectId: string, version: string): Promise<string>;
+
+  /** Replaces `out/` with the files `copyOutput` put in `builds/<version>/`. */
+  restoreOutput(projectId: string, version: string): Promise<void>;
 }
 
 /** `copyOutput` was asked to create a build version that already exists on disk. */
@@ -133,6 +139,15 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     return dest;
   }
 
+  async function restoreOutput(projectId: string, version: string): Promise<void> {
+    const outDir = join(await locate(projectId), 'out');
+    const buildDir = buildPathFor(projectId, version);
+    // A missing build fails here, while `out/` is still whole.
+    await fs.access(buildDir);
+    await removeWithRetry(outDir);
+    await copyWithRetry(buildDir, outDir, (source) => relative(buildDir, source) !== QA_REPORT_FILE);
+  }
+
   return {
     pathFor,
     locate,
@@ -143,6 +158,7 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     hashOutput,
     starterHash: (avenue) => hashDir(starterDir(avenue)),
     copyOutput,
+    restoreOutput,
   };
 }
 
@@ -194,11 +210,11 @@ async function collectRelativePaths(dir: string, prefix = ''): Promise<string[]>
   return out;
 }
 
-/** Copies `src` to `dest`, retrying past transient Windows EBUSY/EPERM locks. */
-async function copyWithRetry(src: string, dest: string): Promise<void> {
+/** Copies `src` to `dest`, or only the paths `filter` accepts, retrying past transient Windows EBUSY/EPERM locks. */
+async function copyWithRetry(src: string, dest: string, filter?: (source: string) => boolean): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await fs.cp(src, dest, { recursive: true });
+      await fs.cp(src, dest, { recursive: true, filter });
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;

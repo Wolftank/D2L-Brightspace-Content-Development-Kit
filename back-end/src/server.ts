@@ -26,6 +26,7 @@ import { createProjectChanges } from './services/changes.js';
 import { createFileService } from './services/files.js';
 import { createMessageService } from './services/messages.js';
 import { createProjectService } from './services/projects.js';
+import { createRestoreService } from './services/restores.js';
 import { createSettingsService } from './services/settings.js';
 import { createTurnService } from './services/turns.js';
 import { createWorkspaceService } from './services/workspaces.js';
@@ -86,6 +87,7 @@ function buildBackEnd(cfg: Config): BackEnd {
     messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
     files: createFileService({ projects: projectsRepo, files: filesRepo, workspaces }),
     builds,
+    restores: createRestoreService({ builds, projects: projectsRepo, workspaces, changes, events }),
     events,
     driver,
     preview: { origin: cfg.previewOrigin, appOrigin: cfg.appOrigin },
