@@ -91,6 +91,8 @@ export interface AgentSession {
 export interface TurnInput {
   text: string;
   attachments: Array<{ path: string; name: string; mime: string }>;
+  /** What CDK tells the agent ahead of the instructor's text, such as the version the instructor restored. */
+  note?: string;
 }
 
 /** Caps on one turn. An omitted field imposes no limit. */

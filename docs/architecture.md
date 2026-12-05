@@ -428,7 +428,7 @@ A workspace is the directory where the agent works on one project. It holds the 
 
 **Builds.** After a turn that changed `out/`, the runner has the build service copy `out/` into `builds/<version>/` and run the QA gate over the copy. Preview and download serve from the build, so the instructor sees something stable while the agent keeps editing the output. Every build is kept until its project is deleted, which removes the whole tree.
 
-**Restores.** A restore copies a build's files back into `out/`, without the build's QA report, and builds `out/` again.
+**Restores.** A restore copies a build's files back into `out/`, without the build's QA report, and builds `out/` again. The agent's session still remembers the changes the restore undid, so while `out/` holds the restored files the runner opens each request with a note from CDK that names the restored version. The Claude driver puts the note in square brackets ahead of the instructor's text, and the instructions tell the agent to trust such a note over what it remembers of `out/`. The note stops once a request changes `out/`.
 
 **Confinement, in layers.** The agent runs with the instructor's own permissions in local mode and as the service account in hosted mode, so its file tools are kept inside its workspace by construction rather than by trust. The layers are cumulative; each stays in place when the next is added.
 

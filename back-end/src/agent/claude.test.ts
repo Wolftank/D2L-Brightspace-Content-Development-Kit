@@ -76,6 +76,14 @@ describe('buildPrompt', () => {
     expect(buildPrompt({ text: 'Build a quiz', attachments: [] })).toBe('Build a quiz');
   });
 
+  it("opens with CDK's note in square brackets when there is one", async () => {
+    const { buildPrompt } = await import('./claude.js');
+
+    expect(buildPrompt({ text: 'Make the title shorter', attachments: [], note: 'The instructor restored version 2.' })).toBe(
+      '[Note from CDK: The instructor restored version 2.]\n\nMake the title shorter',
+    );
+  });
+
   it('lists each attachment as reference material, with its name quoted so it stays on one line', async () => {
     const { buildPrompt } = await import('./claude.js');
 

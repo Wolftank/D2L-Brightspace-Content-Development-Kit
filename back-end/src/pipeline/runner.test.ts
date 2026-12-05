@@ -354,6 +354,19 @@ describe('runner', () => {
     expect(deps.builds.create).toHaveBeenCalledTimes(builds ? 1 : 0);
   });
 
+  it.each([
+    ['tells the agent which version was restored while the output still holds it', 'restored', expect.stringContaining('restored version 2 of the activity, which CDK saved as version 6')],
+    ['sends no note once the output has changed', 'edited', undefined],
+  ])('after a restore, %s', async (_case, startHash, note) => {
+    const { session } = scriptedSession([], COMPLETED);
+    const { deps, runner } = setup({ session, hashes: [startHash, startHash] });
+    deps.builds.latest.mockReturnValue({ version: 6, restoredFromVersion: 2, outputHash: 'restored' } as ApiBuild);
+
+    await runner.executeTurn('turn-1');
+
+    expect(session.send.mock.calls[0]![0].note).toEqual(note);
+  });
+
   it('completes the turn when its build fails QA', async () => {
     const { deps, runner, finished, kinds } = setup();
     deps.builds.create.mockResolvedValue({ status: 'failed', error: { code: 'qa_failed', message: 'm' } } as ApiBuild);

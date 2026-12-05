@@ -19,10 +19,11 @@ import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
 import { createProjectChanges } from '../services/changes.js';
 import { attachmentFor, createFileService } from '../services/files.js';
+import { createRestoreService } from '../services/restores.js';
 import { createWorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
 import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
-import { renderProjectInstructions } from './instructions.js';
+import { renderProjectInstructions, restoredVersionNote } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnInput, TurnResult } from './AgentDriver.js';
 
 /** Every message the agent's queries have sent, oldest first. */
@@ -334,6 +335,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
     const changes = createProjectChanges({ turns: createTurnsRepo(db) });
     const avenues = createAvenueService({ projects, workspaces, changes, events });
+    const restores = createRestoreService({ builds, projects, workspaces, changes, events });
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     const project = projects.create({ id: 'live-project', ownerId, title: 'Photosynthesis check', avenue });
     await workspaces.create(project.id, avenue);
@@ -356,7 +358,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const session = await reopen(null);
     const files = createFileService({ projects, files: createFilesRepo(db), workspaces });
     const storedAvenue = () => projects.getById(project.id)?.avenue;
-    return { ownerId, project, workspaces, workspaceDir, builds, files, checks, suggestions, session, reopen, storedAvenue };
+    return { ownerId, project, workspaces, workspaceDir, builds, restores, files, checks, suggestions, session, reopen, storedAvenue };
   }
 
   /** Runs a turn to its end, or stops it once the agent's `set_format` call has finished. */
@@ -554,6 +556,37 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     expect(storedAvenue()).toBe('topic');
     expect(await builds.create(project.id)).toMatchObject({ version: 2, status: 'ready', avenue: 'topic', qa: { passed: true } });
   }, 1_200_000);
+
+  it('after a restore, edits the restored files and leaves the undone change out', async () => {
+    const { ownerId, project, workspaceDir, builds, restores, session } = await openProject({ avenue: 'topic' });
+    const outDir = join(workspaceDir, 'out');
+    const outText = async () => (await Promise.all((await readdir(outDir)).map((name) => readFile(join(outDir, name), 'utf8')))).join('\n');
+    const send = async (input: TurnInput) => {
+      const turn = session.send(input, SETTINGS, { maxSteps: 30, maxBudgetUsd: 2 }, new AbortController().signal);
+      await drain(turn.events);
+      const result = await turn.result;
+      console.log(`Reply: ${result.text}`);
+      expect(result.error).toBeUndefined();
+    };
+    const first = await builds.create(project.id);
+
+    await send({ text: 'Add a notice near the top of the page that says exactly: Bring safety goggles to every lab. Change nothing else.', attachments: [] });
+    expect(await outText()).toContain('safety goggles');
+    await builds.create(project.id);
+    const restored = await restores.restore(ownerId, first.id);
+    expect(restored).toMatchObject({ version: 3, restoredFromVersion: 1 });
+
+    await send({
+      text: "Change the page's main heading to: Lab safety rules. Change nothing else.",
+      attachments: [],
+      note: restoredVersionNote({ version: restored.version, restoredFromVersion: first.version }),
+    });
+
+    const text = await outText();
+    expect(text).toContain('Lab safety rules');
+    expect(text).not.toContain('safety goggles');
+    await session.close();
+  }, 900_000);
 
   it('uses an attached PDF and Word document, then a follow-up in a reopened session uses the PDF attached earlier', async () => {
     const { ownerId, project, workspaceDir, files, session } = await openProject();

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { AgentSettings, BuildSuggestion, EventKind, EventPayloads, ProgressCategory, TurnError } from '@cdk/contract';
 import type { AgentEvent, AgentSession, TurnErrorCode, TurnInput, TurnLimits, TurnResult } from '../agent/AgentDriver.js';
+import { restoredVersionNote } from '../agent/instructions.js';
 import type { FilesRepo } from '../db/files.js';
 import type { MessagesRepo } from '../db/messages.js';
 import type { ProjectsRepo } from '../db/projects.js';
@@ -118,6 +119,13 @@ export function createRunner(deps: RunnerDeps): Runner {
       return file ? [attachmentFor(file, filesDir)] : [];
     });
     return { text, attachments };
+  }
+
+  /** CDK's note for a turn that starts while `out/`, whose hash is `outputHash`, still holds the version the instructor restored. */
+  function restoreNote(turn: Turn, outputHash: string): string | undefined {
+    const latest = deps.builds.latest(turn.projectId);
+    if (!latest || latest.restoredFromVersion === null || latest.outputHash !== outputHash) return undefined;
+    return restoredVersionNote({ version: latest.version, restoredFromVersion: latest.restoredFromVersion });
   }
 
   /**
@@ -259,7 +267,7 @@ export function createRunner(deps: RunnerDeps): Runner {
     const settings = ownerSettings(turn);
     turnLog(turn).info({ settings }, 'Turn started');
     const startHash = await deps.workspaces.hashOutput(turn.projectId);
-    const input = instructorInput(turn);
+    const input: TurnInput = { ...instructorInput(turn), note: restoreNote(turn, startHash) };
     turnLog(turn).debug({ messageId: turn.messageId, text: input.text }, 'Instructor message');
     let replyId: string = randomUUID();
     const feed = statusFeed(turn);
