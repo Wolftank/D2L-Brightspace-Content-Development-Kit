@@ -82,7 +82,7 @@ describe('build service', () => {
 
   describe('create', () => {
     it('produces a ready build whose report passes for the SCORM starter', async () => {
-      const build = await builds.create(projectId, 'turn-1');
+      const build = await builds.create(projectId, { turnId: 'turn-1' });
 
       expect(build).toMatchObject({ projectId, version: 1, status: 'ready', avenue: 'scorm', turnId: 'turn-1', error: null });
       expect(build.qa?.passed).toBe(true);
@@ -98,7 +98,7 @@ describe('build service', () => {
       events.subscribe(projectId, (event) => payloads.push(event.payload));
 
       const without = await builds.create(projectId);
-      const withSuggestions = await builds.create(projectId, 'turn-2', SUGGESTIONS);
+      const withSuggestions = await builds.create(projectId, { turnId: 'turn-2', suggestions: SUGGESTIONS });
 
       expect(withSuggestions.suggestions).toEqual(SUGGESTIONS);
       expect(buildsRepo.get(withSuggestions.id)?.suggestions).toEqual(SUGGESTIONS);
@@ -184,7 +184,7 @@ describe('build service', () => {
         received.push({ event, storedStatus: buildsRepo.get(build.id)?.status });
       });
 
-      const build = await builds.create(projectId, 'turn-1');
+      const build = await builds.create(projectId, { turnId: 'turn-1' });
 
       expect(received.map(({ event }) => event.kind)).toEqual(['build.created', 'build.updated']);
       const [created, updated] = received;
@@ -278,7 +278,7 @@ describe('build service', () => {
     });
 
     it('builds the content-topic starter as a ready topic build, checked with the topic rules', async () => {
-      const build = await builds.create(topicId, 'turn-1');
+      const build = await builds.create(topicId, { turnId: 'turn-1' });
 
       expect(build).toMatchObject({ projectId: topicId, version: 1, status: 'ready', avenue: 'topic', error: null });
       expect(build.qa?.passed).toBe(true);
@@ -382,7 +382,7 @@ describe('build service', () => {
 
     it('zips a ready build with suggestions the same as one without', async () => {
       const without = await builds.create(projectId);
-      const withSuggestions = await builds.create(projectId, undefined, SUGGESTIONS);
+      const withSuggestions = await builds.create(projectId, { suggestions: SUGGESTIONS });
 
       expect(withSuggestions.status).toBe('ready');
       expect(await zipEntryNames((await builds.download(ownerId, withSuggestions.id)).stream)).toEqual(

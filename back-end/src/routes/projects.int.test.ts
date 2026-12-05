@@ -18,6 +18,7 @@ import { KIT_DIR } from '../kit.js';
 import { createEventService } from '../pipeline/events.js';
 import { createBuildService } from '../services/builds.js';
 import { createAvenueService } from '../services/avenues.js';
+import { createProjectChanges } from '../services/changes.js';
 import { createProjectService } from '../services/projects.js';
 import { createTurnService } from '../services/turns.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
@@ -32,6 +33,7 @@ describe('project routes', () => {
   function app(workspaceService: WorkspaceService = workspaces) {
     const events = createEventService(createEventsRepo(db));
     const buildsRepo = createBuildsRepo(db);
+    const changes = createProjectChanges({ turns: createTurnsRepo(db) });
     const deps = fakeDeps({
       users: createUsersRepo(db),
       projects: createProjectService({
@@ -41,7 +43,8 @@ describe('project routes', () => {
         turns: createTurnsRepo(db),
         events,
       }),
-      avenues: createAvenueService({ projects: projectsRepo, workspaces: workspaceService, turns: createTurnsRepo(db), events }),
+      avenues: createAvenueService({ projects: projectsRepo, workspaces: workspaceService, changes, events }),
+      changes,
       builds: createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces: workspaceService, events }),
       events,
       turns: createTurnService({ projects: projectsRepo, turns: createTurnsRepo(db), files: createFilesRepo(db), runner: idleRunner }),
@@ -180,8 +183,8 @@ describe('project routes', () => {
       finishCopy();
 
       expect(during.status).toBe(409);
-      expect(during.body.error).toMatchObject({ code: 'avenue_changing', nextStep: 'wait' });
-      expect(second.body.error).toMatchObject({ code: 'avenue_changing' });
+      expect(during.body.error).toMatchObject({ code: 'project_changing', nextStep: 'wait' });
+      expect(second.body.error).toMatchObject({ code: 'project_changing' });
       expect((await change).body.project).toMatchObject({ avenue: 'topic' });
       expect((await request(server).post(`/api/projects/${projectId}/messages`).send(message)).status).toBe(202);
     });

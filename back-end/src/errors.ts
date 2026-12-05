@@ -35,11 +35,11 @@ export class TurnActive extends Error {
   }
 }
 
-/** A project's avenue is being changed; the caller must wait for that to finish. */
-export class AvenueChanging extends Error {
+/** A format change or a restore is replacing the project's output; the caller must wait for it to finish. */
+export class ProjectChanging extends Error {
   constructor() {
-    super("The project's avenue is being changed");
-    this.name = 'AvenueChanging';
+    super("The project's output is being replaced");
+    this.name = 'ProjectChanging';
   }
 }
 
@@ -59,18 +59,18 @@ export class BuildNotFound extends Error {
   }
 }
 
-/** A download was requested for a build that is still being checked. */
+/** A download or a restore was requested for a build that is still being checked. */
 export class BuildNotReady extends Error {
   constructor() {
-    super('Only a ready build can be downloaded; this build is still being checked');
+    super('Only a ready build can be downloaded or restored; this build is still being checked');
     this.name = 'BuildNotReady';
   }
 }
 
-/** A download was requested for a build that failed. */
+/** A download or a restore was requested for a build that failed. */
 export class BuildFailed extends Error {
   constructor() {
-    super('A failed build cannot be downloaded');
+    super('A failed build cannot be downloaded or restored');
     this.name = 'BuildFailed';
   }
 }
@@ -122,9 +122,9 @@ export const API_ERRORS = {
   build_not_found: { status: 404, message: "This build doesn't exist.", nextStep: 'send_again' },
   turn_not_found: { status: 404, message: "This request doesn't exist.", nextStep: 'send_again' },
   turn_active: { status: 409, message: 'A request is already running for this project.', nextStep: 'wait' },
-  avenue_changing: { status: 409, message: "This project's format is being changed.", nextStep: 'wait' },
-  build_not_ready: { status: 409, message: "This build isn't ready to download.", nextStep: 'try_later' },
-  build_failed: { status: 409, message: "This build failed, so it can't be downloaded.", nextStep: 'ask_for_fix' },
+  project_changing: { status: 409, message: 'This project is being changed.', nextStep: 'wait' },
+  build_not_ready: { status: 409, message: "This build isn't ready yet.", nextStep: 'try_later' },
+  build_failed: { status: 409, message: "This build failed, so it can't be downloaded or restored.", nextStep: 'ask_for_fix' },
   build_incomplete: { status: 409, message: 'This build is missing files it needs.', nextStep: 'send_again' },
   file_not_accepted: {
     status: 422,
@@ -162,7 +162,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof BuildNotFound) return send(res, 'build_not_found');
   if (err instanceof TurnNotFound) return send(res, 'turn_not_found');
   if (err instanceof TurnActive) return send(res, 'turn_active', { turnId: err.turnId });
-  if (err instanceof AvenueChanging) return send(res, 'avenue_changing');
+  if (err instanceof ProjectChanging) return send(res, 'project_changing');
   if (err instanceof BuildNotReady) return send(res, 'build_not_ready');
   if (err instanceof BuildFailed) return send(res, 'build_failed');
   if (err instanceof BuildIncomplete) return send(res, 'build_incomplete', { missing: err.missing });

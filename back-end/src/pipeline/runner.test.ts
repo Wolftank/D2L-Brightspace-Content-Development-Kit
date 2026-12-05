@@ -8,6 +8,7 @@ import { WorkspaceMissing } from '../errors.js';
 import type { Build as ApiBuild, BuildSuggestion } from '@cdk/contract';
 import type { AppendEventInput } from './events.js';
 import { createRunner, TURN_ERRORS, type RunnerDeps } from './runner.js';
+import type { BuildDetails } from '../services/builds.js';
 import { createSuggestionStore } from './suggestions.js';
 import { captureLog } from '../test/log.js';
 
@@ -140,7 +141,7 @@ function setup(options: { session?: AgentSession; hashes?: string[]; suggestions
     builds: {
       latest: vi.fn((): ApiBuild | undefined => undefined),
       canBuild: vi.fn(async () => true),
-      create: vi.fn(async (projectId: string, turnId?: string, _suggestions?: BuildSuggestion[]) => ({ projectId, turnId, status: 'ready' }) as ApiBuild),
+      create: vi.fn(async (projectId: string, details?: BuildDetails) => ({ projectId, turnId: details?.turnId, status: 'ready' }) as ApiBuild),
     },
     suggestions: options.suggestions ?? createSuggestionStore(),
     projects: {
@@ -205,7 +206,7 @@ describe('runner', () => {
     ]);
     expect(replies[0]).toMatchObject({ role: 'agent', content: [{ type: 'text', text: COMPLETED.text }], turnId: 'turn-1' });
 
-    expect(deps.builds.create).toHaveBeenCalledWith('project-1', 'turn-1', []);
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [] });
     expect(finished).toEqual([{ id: 'turn-1', input: { status: 'completed', usage: COMPLETED.usage, replyId } }]);
     expect(payloadsOf('turn.completed')).toEqual([{ turnId: 'turn-1', usage: COMPLETED.usage }]);
     expect(deps.sessions.release).toHaveBeenCalledOnce();
@@ -219,7 +220,7 @@ describe('runner', () => {
 
     await runner.executeTurn('turn-1');
 
-    expect(deps.builds.create).toHaveBeenCalledWith('project-1', 'turn-1', [CRITERIA]);
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [CRITERIA] });
     expect(suggestions.take('project-1')).toEqual([]);
   });
 
@@ -230,7 +231,7 @@ describe('runner', () => {
 
     await runner.executeTurn('turn-1');
 
-    expect(deps.builds.create).toHaveBeenCalledWith('project-1', 'turn-1', []);
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [] });
   });
 
   it.each([
@@ -351,6 +352,19 @@ describe('runner', () => {
     await runner.executeTurn('turn-1');
 
     expect(deps.builds.create).toHaveBeenCalledTimes(builds ? 1 : 0);
+  });
+
+  it.each([
+    ['tells the agent which version was restored while the output still holds it', 'restored', expect.stringContaining('restored version 2 of the activity, which CDK saved as version 6')],
+    ['sends no note once the output has changed', 'edited', undefined],
+  ])('after a restore, %s', async (_case, startHash, note) => {
+    const { session } = scriptedSession([], COMPLETED);
+    const { deps, runner } = setup({ session, hashes: [startHash, startHash] });
+    deps.builds.latest.mockReturnValue({ version: 6, restoredFromVersion: 2, outputHash: 'restored' } as ApiBuild);
+
+    await runner.executeTurn('turn-1');
+
+    expect(session.send.mock.calls[0]![0].note).toEqual(note);
   });
 
   it('completes the turn when its build fails QA', async () => {

@@ -181,6 +181,8 @@ export interface Build {
   outputHash: string | null;
   /** The agent's suggestions for this build, most useful first; empty when it made none. */
   suggestions: BuildSuggestion[];
+  /** The earlier version this build restored, or null. */
+  restoredFromVersion: number | null;
   turnId: string | null;
   createdAt: number;
 }
@@ -335,4 +337,9 @@ export interface SendMessageResponse {
 export interface BuildResponse {
   build: Build;
   deployments: Deployment[];
+}
+
+/** The build a restore made, or the project's latest build when its output already matched the restored version. */
+export interface RestoreBuildResponse {
+  build: Build;
 }
