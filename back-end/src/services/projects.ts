@@ -19,13 +19,13 @@ export interface CreateProjectInput {
 }
 
 export interface ProjectServiceDeps {
-  projects: Pick<ProjectsRepo, 'create' | 'get' | 'listByOwner' | 'setTitle' | 'delete'>;
-  workspaces: Pick<WorkspaceService, 'create' | 'remove'>;
+  projects: Pick<ProjectsRepo, 'create' | 'get' | 'getById' | 'listByOwner' | 'setTitle' | 'delete'>;
+  workspaces: Pick<WorkspaceService, 'create' | 'remove' | 'projectIds'>;
   builds: Pick<BuildsRepo, 'listByProject' | 'latest'>;
   turns: Pick<TurnsRepo, 'findActive'>;
   events: Pick<EventService, 'append' | 'end'>;
   sessions: Pick<SessionService, 'close'>;
-  claims: Pick<ProjectClaims, 'claim'>;
+  claims: Pick<ProjectClaims, 'claim' | 'held'>;
 }
 
 export interface ProjectService {
@@ -51,12 +51,18 @@ export interface ProjectService {
    * Deletes `ownerId`'s project, holding its `deleting` claim throughout:
    * closes its open session, deletes its rows, ends its event stream, and
    * removes its folder. A session that fails to close and a folder that fails
-   * to be removed are logged and leave the delete complete. Throws `NotFound`
+   * to be removed are logged and leave the delete complete; the folder is
+   * removed by `removeLeftovers` at the next start. Throws `NotFound`
    * for an unknown or another owner's project, `TurnActive` while the project
    * has a `queued` or `running` turn, and the refusal of other work holding
    * the project. `logger` records the deletion with the request's ID.
    */
   delete(ownerId: string, id: string, logger: Logger): Promise<void>;
+  /**
+   * Removes every project folder that has no project and no claim: what a
+   * delete could not remove. Logs each folder removed and each that fails.
+   */
+  removeLeftovers(): Promise<void>;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
@@ -119,10 +125,22 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         deps.events.end(id);
         logger.info({ projectId: id }, 'Project deleted');
         await deps.workspaces.remove(id).catch((err: unknown) => {
-          logger.warn({ projectId: id, err }, "The deleted project's folder could not be removed");
+          logger.warn({ projectId: id, err }, "The deleted project's folder could not be removed; it is removed at the next start");
         });
       } finally {
         release();
+      }
+    },
+
+    async removeLeftovers() {
+      for (const id of await deps.workspaces.projectIds()) {
+        if (deps.projects.getById(id) || deps.claims.held(id)) continue;
+        try {
+          await deps.workspaces.remove(id);
+          log.info({ projectId: id }, 'Leftover project folder removed');
+        } catch (err) {
+          log.warn({ projectId: id, err }, 'Leftover project folder could not be removed');
+        }
       }
     },
   };

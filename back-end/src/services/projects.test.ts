@@ -22,6 +22,7 @@ function setup() {
         const project = rows.get(id);
         return project?.ownerId === ownerId ? project : undefined;
       }),
+      getById: vi.fn((id: string) => rows.get(id)),
       listByOwner: vi.fn((ownerId: string) => [...rows.values()].filter((project) => project.ownerId === ownerId).reverse()),
       setTitle: vi.fn((id: string, title: string) => {
         const project = rows.get(id);
@@ -42,6 +43,7 @@ function setup() {
       remove: vi.fn(async (projectId: string) => {
         steps.push(`folder removed ${projectId}`);
       }),
+      projectIds: vi.fn(async (): Promise<string[]> => []),
     },
     builds: { listByProject: vi.fn((): Build[] => []), latest: vi.fn((_projectId: string): Build | undefined => undefined) },
     turns: { findActive: vi.fn((): Turn | undefined => undefined) },
@@ -315,4 +317,36 @@ describe('project service', () => {
     });
   });
 
+
+  describe('removeLeftovers', () => {
+    it('removes each folder with no project and no claim, and logs each by its id', async () => {
+      const { deps, service } = setup();
+      const kept = await service.create('owner-1', { title: 'Week 3 quiz', avenue: 'scorm' });
+      deps.claims.claim('being-created', 'creating');
+      deps.workspaces.projectIds.mockResolvedValue([kept.id, 'left-behind', 'being-created', 'also-left']);
+      deps.workspaces.remove.mockClear();
+      const logRecords = captureLog();
+
+      await service.removeLeftovers();
+
+      expect(deps.workspaces.remove.mock.calls).toEqual([['left-behind'], ['also-left']]);
+      expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Leftover project folder removed', projectId: 'left-behind' }));
+      expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Leftover project folder removed', projectId: 'also-left' }));
+    });
+
+    it('logs a folder that still cannot be removed and goes on to the next', async () => {
+      const { deps, service } = setup();
+      deps.workspaces.projectIds.mockResolvedValue(['locked', 'free']);
+      deps.workspaces.remove.mockRejectedValueOnce(new Error('EBUSY'));
+      const logRecords = captureLog();
+
+      await service.removeLeftovers();
+
+      expect(deps.workspaces.remove.mock.calls).toEqual([['locked'], ['free']]);
+      expect(logRecords).toContainEqual(
+        expect.objectContaining({ level: 40, projectId: 'locked', err: expect.objectContaining({ message: 'EBUSY' }) }),
+      );
+      expect(logRecords).toContainEqual(expect.objectContaining({ msg: 'Leftover project folder removed', projectId: 'free' }));
+    });
+  });
 });

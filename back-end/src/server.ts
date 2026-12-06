@@ -155,6 +155,7 @@ async function start(): Promise<void> {
     }
     runner.failInterrupted();
     builds.failInterrupted();
+    void backEnd.deps.projects.removeLeftovers();
     log.info({ url: `http://127.0.0.1:${cfg.port}`, previewOrigin: cfg.previewOrigin }, 'back-end listening');
   });
 

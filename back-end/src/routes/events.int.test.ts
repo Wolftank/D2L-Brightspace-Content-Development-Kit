@@ -33,7 +33,7 @@ describe('GET /api/projects/:projectId/events', () => {
       users: { ensureLocalUser: () => owner, get: (id) => (id === owner.id ? owner : undefined) },
       projects: createProjectService({
         projects,
-        workspaces: { create: async () => {}, remove: async () => {} },
+        workspaces: { create: async () => {}, remove: async () => {}, projectIds: async () => [] },
         builds: createBuildsRepo(db),
         turns: createTurnsRepo(db),
         events: service,

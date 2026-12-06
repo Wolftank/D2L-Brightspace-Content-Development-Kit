@@ -579,7 +579,7 @@ describe('project routes', () => {
       expect(projectsRepo.getById(projectId)).toBeDefined();
     });
 
-    it('deletes the rows and answers 204 when the folder cannot be removed, leaving the folder and logging why', async () => {
+    it('deletes the rows and answers 204 when the folder cannot be removed, and the next start removes the folder', async () => {
       const projectId = await create();
       const logRecords = captureLog();
       const server = app({ ...workspaces, remove: async () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); } });
@@ -591,6 +591,20 @@ describe('project routes', () => {
       await expect(fs.access(join(dataDir, 'projects', projectId))).resolves.toBeUndefined();
       expect(logRecords).toContainEqual(expect.objectContaining({ level: 40, projectId, err: expect.objectContaining({ code: 'EBUSY' }) }));
       expect((await request(server).get('/api/projects')).body.items).toEqual([]);
+
+      const nextStart = createProjectService({
+        projects: projectsRepo,
+        workspaces,
+        builds: createBuildsRepo(db),
+        turns: createTurnsRepo(db),
+        events: createEventService(createEventsRepo(db)),
+        sessions: noSessions,
+        claims: createProjectClaims(),
+      });
+      await nextStart.removeLeftovers();
+
+      await expect(fs.access(join(dataDir, 'projects', projectId))).rejects.toThrow();
+      expect(logRecords).toContainEqual(expect.objectContaining({ msg: 'Leftover project folder removed', projectId }));
     });
   });
 });

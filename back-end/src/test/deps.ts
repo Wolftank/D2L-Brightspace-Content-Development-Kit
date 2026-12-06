@@ -25,7 +25,7 @@ export const defaultSettings: RunnerDeps['settings'] = { get: () => ({ model: 'c
 export function fakeDeps(used: Partial<Deps> = {}): Deps {
   return {
     users: { ensureLocalUser: () => FAKE_USER, get: (id) => (id === FAKE_USER.id ? FAKE_USER : undefined) },
-    projects: { create: unused, get: unused, list: unused, rename: unused, delete: unused },
+    projects: { create: unused, get: unused, list: unused, rename: unused, delete: unused, removeLeftovers: unused },
     avenues: { setForOwner: unused },
     turns: { start: unused, cancel: unused },
     messages: { list: unused },

@@ -129,6 +129,20 @@ describe('workspace service', () => {
     });
   });
 
+  describe('projectIds', () => {
+    it('lists each project directory and leaves out files', async () => {
+      await workspaces.create('proj-1', 'scorm');
+      await workspaces.create('proj-2', null);
+      await fs.writeFile(join(dataDir, 'projects', 'stray.txt'), 'not a project');
+
+      expect((await workspaces.projectIds()).sort()).toEqual(['proj-1', 'proj-2']);
+    });
+
+    it('is empty before any project exists', async () => {
+      expect(await workspaces.projectIds()).toEqual([]);
+    });
+  });
+
   describe('locate', () => {
     it('returns the workspace path once it is provisioned', async () => {
       await workspaces.create(projectId, 'scorm');
