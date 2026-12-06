@@ -114,3 +114,127 @@ describe('renaming from the list', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('deleting from the list', () => {
+  const originalShow = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+  const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
+  beforeEach(() => {
+    // jsdom has no modal dialogs: open them, and make Esc fire `cancel` and then close unless it is prevented, as browsers do.
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+      this.onkeydown = (event) => {
+        if (event.key !== 'Escape') return;
+        if (this.dispatchEvent(new Event('cancel', { cancelable: true }))) this.close();
+      };
+    } });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) {
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    } });
+  });
+  afterEach(() => {
+    for (const [name, original] of [['showModal', originalShow], ['close', originalClose]] as const) {
+      if (original) Object.defineProperty(HTMLDialogElement.prototype, name, original);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+    }
+  });
+
+  function stubFetch(deleted: () => Response = () => new Response(null, { status: 204 })) {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'DELETE' ? deleted() : Response.json(list));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  async function openDialog(row = 0) {
+    const rows = await screen.findAllByRole('listitem');
+    const button = within(rows[row]!).getByRole('button', { name: 'Delete' });
+    fireEvent.click(button);
+    return { rows, button, dialog: screen.getByRole('dialog') };
+  }
+
+  it('asks first, naming the project, with focus on Cancel', async () => {
+    stubFetch();
+    render(<App />);
+    const { dialog } = await openDialog();
+
+    expect(dialog).toHaveAccessibleName('Delete "Cell division"?');
+    expect(dialog).toHaveAccessibleDescription("Its chat, uploaded files and every version are removed from this computer. This can't be undone.");
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('describes each Delete button by its row title', async () => {
+    stubFetch();
+    render(<App />);
+    const buttons = await screen.findAllByRole('button', { name: 'Delete' });
+    expect(buttons.map(button => button.getAttribute('aria-describedby') && document.getElementById(button.getAttribute('aria-describedby')!)?.textContent))
+      .toEqual(['Cell division', 'Older project']);
+  });
+
+  it.each([
+    ['Cancel', (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))],
+    ['Esc', (dialog: HTMLElement) => fireEvent.keyDown(dialog, { key: 'Escape' })],
+  ])('closes on %s, deletes nothing, and returns focus to the Delete button', async (_case, dismiss) => {
+    const fetch = stubFetch();
+    render(<App />);
+    const { rows, button, dialog } = await openDialog();
+
+    dismiss(dialog);
+
+    expect(dialog).not.toHaveAttribute('open');
+    expect(button).toHaveFocus();
+    expect(within(rows[0]!).getByRole('link', { name: 'Cell division' })).toBeVisible();
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).not.toContain('DELETE');
+  });
+
+  it('deletes only that project, removes its row, and moves focus to the My projects heading', async () => {
+    const fetch = stubFetch();
+    render(<App />);
+    const { dialog } = await openDialog();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }));
+
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(1));
+    expect(screen.queryByRole('link', { name: 'Cell division' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Older project' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'My projects', level: 1 })).toHaveFocus();
+    expect(fetch).toHaveBeenCalledWith('/api/projects/p1', { method: 'DELETE' });
+  });
+
+  it('says to stop the request first while one is running, and deletes nothing', async () => {
+    stubFetch(() => Response.json({ error: { code: 'turn_active', message: 'A request is already running for this project.', nextStep: 'wait', details: { turnId: 't1' } } }, { status: 409 }));
+    render(<App />);
+    const { rows, dialog } = await openDialog();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('A request is running for this project. Open the project and select Stop request, then delete it.');
+    expect(dialog).toHaveAttribute('open');
+    expect(within(dialog).getByRole('button', { name: 'Delete project' })).toBeEnabled();
+    expect(within(rows[0]!).getByRole('link', { name: 'Cell division' })).toBeVisible();
+  });
+
+  it("shows the service's message when the delete fails for another reason", async () => {
+    stubFetch(() => Response.json({ error: { code: 'not_found', message: "This project doesn't exist.", nextStep: 'new_project' } }, { status: 404 }));
+    render(<App />);
+    const { dialog } = await openDialog();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent("Unable to delete the project. This project doesn't exist.");
+  });
+
+  it('keeps the list page after the last project is deleted, saying there are none', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'DELETE'
+      ? new Response(null, { status: 204 })
+      : Response.json({ items: [list.items[0]] })));
+    render(<App />);
+    const { dialog } = await openDialog();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete project' }));
+
+    expect(await screen.findByText('You have no projects yet.')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'My projects', level: 1 })).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'New project' })).toBeVisible();
+    expect(screen.queryByLabelText('Project title')).not.toBeInTheDocument();
+  });
+});
