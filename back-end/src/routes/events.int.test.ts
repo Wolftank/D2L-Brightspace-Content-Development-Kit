@@ -13,7 +13,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps, noSessions } from '../test/deps.js';
+import { fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createProjectService } from '../services/projects.js';
 import { openSse } from '../test/sse.js';
@@ -33,11 +33,13 @@ describe('GET /api/projects/:projectId/events', () => {
       users: { ensureLocalUser: () => owner, get: (id) => (id === owner.id ? owner : undefined) },
       projects: createProjectService({
         projects,
-        workspaces: { create: async () => {}, remove: async () => {}, projectIds: async () => [] },
+        workspaces: { create: async () => {}, remove: async () => {}, projectIds: async () => [], pathFor: (id) => id },
         builds: createBuildsRepo(db),
         turns: createTurnsRepo(db),
         events: service,
-        sessions: noSessions, claims: createProjectClaims(),
+        sessions: noSessions,
+        driver: noAgentSessions,
+        claims: createProjectClaims(),
       }),
       events: service,
       ...overrides,

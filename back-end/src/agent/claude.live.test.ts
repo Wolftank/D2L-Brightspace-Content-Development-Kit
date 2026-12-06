@@ -1,8 +1,8 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { AgentSettings, BuildableAvenue, BuildSuggestion } from '@cdk/contract';
-import type { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, listSessions, type Query, type SDKAssistantMessage, type SDKMessage, type SDKResultMessage, type SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
@@ -67,6 +67,29 @@ beforeAll(async () => {
     );
   }
 }, 20_000);
+
+/**
+ * The CLAUDE_CONFIG_DIR the agent and the SDK both read, when it is set to a
+ * folder other than the real `~/.claude`, so a test that deletes sessions
+ * never touches the instructor's own Claude folder.
+ */
+function throwawayClaudeFolder(): string | undefined {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (!dir || resolve(dir).toLowerCase() === resolve(homedir(), '.claude').toLowerCase()) return undefined;
+  return dir;
+}
+
+/** Every path under `dir`, relative and `/`-joined, sorted. */
+async function listTree(dir: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const paths: string[] = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    paths.push(entry.isDirectory() ? `${rel}/` : rel);
+    if (entry.isDirectory()) paths.push(...(await listTree(join(dir, entry.name), rel)));
+  }
+  return paths.sort();
+}
 
 function baseRequest(workspaceDir: string, skillsDir: string, sessionId: string | null = null): SessionRequest {
   return {
@@ -213,6 +236,38 @@ describe('ClaudeAgentDriver, live SDK', () => {
     expect(second.replyModels).toEqual([second.init.model]);
     if (second.init.effort !== undefined) expect(second.init.effort).toBe('low');
   }, 120_000);
+
+  it.skipIf(!throwawayClaudeFolder())(
+    "deletes every session the workspace had from Claude's folder (needs a throwaway CLAUDE_CONFIG_DIR)",
+    async () => {
+      const claudeFolder = throwawayClaudeFolder()!;
+      const sessionIds: string[] = [];
+      // Two sessions in one workspace, as when a session that can't be resumed starts fresh.
+      for (let i = 0; i < 2; i++) {
+        const session = await driver.open(baseRequest(workspaceDir, skillsDir));
+        const turn = session.send({ text: 'Reply with only the word ok.', attachments: [] }, SETTINGS, { maxSteps: 2, maxBudgetUsd: 1 }, new AbortController().signal);
+        await drain(turn.events);
+        const result = await turn.result;
+        expect(result.status).toBe('completed');
+        sessionIds.push(result.sessionId!);
+        await session.close();
+      }
+      const before = await listTree(claudeFolder);
+      expect((await listSessions({ dir: workspaceDir, includeWorktrees: false })).map((info) => info.sessionId).sort()).toEqual([...sessionIds].sort());
+
+      const deleted = await driver.deleteSessions(workspaceDir);
+
+      const after = await listTree(claudeFolder);
+      console.log(`Claude's folder before the delete:\n${before.join('\n')}\n\nRemoved by the delete:\n${before.filter((path) => !after.includes(path)).join('\n')}\n\nLeft after the delete:\n${after.join('\n')}`);
+      expect(deleted).toBe(2);
+      expect(await listSessions({ dir: workspaceDir, includeWorktrees: false })).toEqual([]);
+      for (const sessionId of sessionIds) {
+        expect(await getSessionInfo(sessionId, { dir: workspaceDir })).toBeUndefined();
+        expect(after.some((path) => path.includes(sessionId))).toBe(false);
+      }
+    },
+    120_000,
+  );
 
   it('refuses a Write outside the workspace', async () => {
     // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:

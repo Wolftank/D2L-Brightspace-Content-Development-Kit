@@ -14,7 +14,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps, noSessions } from '../test/deps.js';
+import { fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { KIT_DIR } from '../kit.js';
 import { createEventService } from '../pipeline/events.js';
 import { createBuildService, type BuildService } from '../services/builds.js';
@@ -56,7 +56,7 @@ describe('preview origin', () => {
     builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db), events, sessions: noSessions, claims: createProjectClaims() }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db), events, sessions: noSessions, driver: noAgentSessions, claims: createProjectClaims() }),
       builds,
       events,
       preview: { origin: `http://${PREVIEW_HOST}`, appOrigin: APP_ORIGIN },

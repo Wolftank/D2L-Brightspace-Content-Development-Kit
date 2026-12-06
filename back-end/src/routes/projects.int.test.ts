@@ -14,7 +14,7 @@ import { projects as projectsTable, turns as turnsTable, users as usersTable, ty
 import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
-import { fakeDeps, idleRunner, noSessions } from '../test/deps.js';
+import { fakeDeps, idleRunner, noAgentSessions, noSessions } from '../test/deps.js';
 import { KIT_DIR } from '../kit.js';
 import { createEventService } from '../pipeline/events.js';
 import { createBuildService } from '../services/builds.js';
@@ -33,7 +33,11 @@ describe('project routes', () => {
   let projectsRepo: ProjectsRepo;
   let workspaces: WorkspaceService;
 
-  function app(workspaceService: WorkspaceService = workspaces, sessions: ProjectServiceDeps['sessions'] = noSessions) {
+  function app(
+    workspaceService: WorkspaceService = workspaces,
+    sessions: ProjectServiceDeps['sessions'] = noSessions,
+    driver: ProjectServiceDeps['driver'] = noAgentSessions,
+  ) {
     const events = createEventService(createEventsRepo(db));
     const buildsRepo = createBuildsRepo(db);
     const claims = createProjectClaims();
@@ -46,6 +50,7 @@ describe('project routes', () => {
         turns: createTurnsRepo(db),
         events,
         sessions,
+        driver,
         claims,
       }),
       avenues: createAvenueService({ projects: projectsRepo, workspaces: workspaceService, turns: createTurnsRepo(db), events, claims }),
@@ -466,6 +471,48 @@ describe('project routes', () => {
       expect((await request(app()).get(`/api/projects/${projectId}`)).status).toBe(404);
     });
 
+    it("deletes the agent's sessions for the project's workspace before its folder goes", async () => {
+      const projectId = await create();
+      const workspaceDir = workspaces.pathFor(projectId);
+      let folderDuringDelete: boolean | undefined;
+      const deleteSessions = vi.fn(async (dir: string) => {
+        folderDuringDelete = await fs.access(dir).then(() => true, () => false);
+        return 2;
+      });
+      const logRecords = captureLog();
+
+      const res = await request(app(workspaces, noSessions, { deleteSessions })).delete(`/api/projects/${projectId}`);
+
+      expect(res.status).toBe(204);
+      expect(deleteSessions).toHaveBeenCalledWith(workspaceDir);
+      expect(folderDuringDelete).toBe(true);
+      expect(logRecords).toContainEqual(expect.objectContaining({ msg: 'Project deleted', projectId, agentSessions: 2 }));
+    });
+
+    it("keeps the folder when the agent's sessions can't be deleted, and the next start deletes both", async () => {
+      const projectId = await create();
+      const res = await request(app(workspaces, noSessions, { deleteSessions: async () => { throw new Error('EPERM'); } })).delete(`/api/projects/${projectId}`);
+
+      expect(res.status).toBe(204);
+      expect(projectsRepo.getById(projectId)).toBeUndefined();
+      await expect(fs.access(join(dataDir, 'projects', projectId))).resolves.toBeUndefined();
+
+      const deleteSessions = vi.fn(async () => 1);
+      await createProjectService({
+        projects: projectsRepo,
+        workspaces,
+        builds: createBuildsRepo(db),
+        turns: createTurnsRepo(db),
+        events: createEventService(createEventsRepo(db)),
+        sessions: noSessions,
+        driver: { deleteSessions },
+        claims: createProjectClaims(),
+      }).removeLeftovers();
+
+      expect(deleteSessions).toHaveBeenCalledWith(workspaces.pathFor(projectId));
+      await expect(fs.access(join(dataDir, 'projects', projectId))).rejects.toThrow();
+    });
+
     it('logs the deletion with the project id and the request id, never the title', async () => {
       const projectId = await create('Week 3 quiz');
       const logRecords = captureLog();
@@ -599,6 +646,7 @@ describe('project routes', () => {
         turns: createTurnsRepo(db),
         events: createEventService(createEventsRepo(db)),
         sessions: noSessions,
+        driver: noAgentSessions,
         claims: createProjectClaims(),
       });
       await nextStart.removeLeftovers();

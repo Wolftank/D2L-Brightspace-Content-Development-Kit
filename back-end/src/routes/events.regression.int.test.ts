@@ -15,7 +15,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps, idleRunner, noSessions } from '../test/deps.js';
+import { fakeDeps, idleRunner, noAgentSessions, noSessions } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createBuildService } from '../services/builds.js';
 import { createMessageService } from '../services/messages.js';
@@ -81,7 +81,7 @@ describe('R7 regression: event stream and reconnect', () => {
     const claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, claims }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, driver: noAgentSessions, claims }),
       turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner: idleRunner, claims }),
       builds: createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events }),
       events,

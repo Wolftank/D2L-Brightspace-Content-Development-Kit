@@ -41,3 +41,6 @@ export function fakeDeps(used: Partial<Deps> = {}): Deps {
 
 /** Sessions for a project service whose projects never had an open session. */
 export const noSessions: ProjectServiceDeps['sessions'] = { close: async () => {} };
+
+/** An agent that saved no sessions, for a project service that deletes projects. */
+export const noAgentSessions: ProjectServiceDeps['driver'] = { deleteSessions: async () => 0 };

@@ -19,7 +19,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { defaultSettings, fakeDeps, noSessions } from '../test/deps.js';
+import { defaultSettings, fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { KIT_DIR } from '../kit.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner } from '../pipeline/runner.js';
@@ -201,7 +201,7 @@ describe('R8 regression: project, message and build routes', () => {
     const claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, claims }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, driver: noAgentSessions, claims }),
       turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner, claims }),
       messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
       builds,

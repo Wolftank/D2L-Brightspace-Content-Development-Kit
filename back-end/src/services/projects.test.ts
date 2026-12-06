@@ -44,6 +44,7 @@ function setup() {
         steps.push(`folder removed ${projectId}`);
       }),
       projectIds: vi.fn(async (): Promise<string[]> => []),
+      pathFor: (projectId: string) => `/data/projects/${projectId}/workspace`,
     },
     builds: { listByProject: vi.fn((): Build[] => []), latest: vi.fn((_projectId: string): Build | undefined => undefined) },
     turns: { findActive: vi.fn((): Turn | undefined => undefined) },
@@ -56,6 +57,12 @@ function setup() {
     sessions: {
       close: vi.fn(async (projectId: string) => {
         steps.push(`session closed ${projectId}`);
+      }),
+    },
+    driver: {
+      deleteSessions: vi.fn(async (workspaceDir: string) => {
+        steps.push(`agent sessions deleted ${workspaceDir}`);
+        return 2;
       }),
     },
     claims: createProjectClaims(),
@@ -217,14 +224,20 @@ describe('project service', () => {
   });
 
   describe('delete', () => {
-    it('closes the session, deletes the rows, ends the event stream, then removes the folder', async () => {
+    it("closes the session, deletes the agent's sessions, deletes the rows, ends the event stream, then removes the folder", async () => {
       const { service, steps } = setup();
       const project = await service.create('owner-1', { title: 'Week 3 quiz', avenue: 'scorm' });
       steps.length = 0;
 
       await service.delete('owner-1', project.id, log);
 
-      expect(steps).toEqual([`session closed ${project.id}`, 'rows deleted', `events ended ${project.id}`, `folder removed ${project.id}`]);
+      expect(steps).toEqual([
+        `session closed ${project.id}`,
+        `agent sessions deleted /data/projects/${project.id}/workspace`,
+        'rows deleted',
+        `events ended ${project.id}`,
+        `folder removed ${project.id}`,
+      ]);
       expect(service.list('owner-1').items).toEqual([]);
     });
 
@@ -235,7 +248,7 @@ describe('project service', () => {
 
       await service.delete('owner-1', project.id, log);
 
-      expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Project deleted', projectId: project.id }));
+      expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Project deleted', projectId: project.id, agentSessions: 2 }));
       expect(JSON.stringify(logRecords)).not.toContain('Week 3 quiz');
     });
 
@@ -301,6 +314,22 @@ describe('project service', () => {
       );
     });
 
+    it("logs the agent's sessions failing to be deleted, deletes the rows, and keeps the folder for the next start", async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      deps.driver.deleteSessions.mockRejectedValue(new Error('EPERM'));
+      const logRecords = captureLog();
+
+      await service.delete('owner-1', project.id, log);
+
+      expect(deps.projects.delete).toHaveBeenCalledWith(project.id);
+      expect(deps.workspaces.remove).not.toHaveBeenCalled();
+      expect(logRecords).toContainEqual(
+        expect.objectContaining({ level: 40, projectId: project.id, err: expect.objectContaining({ message: 'EPERM' }) }),
+      );
+      expect(logRecords).toContainEqual(expect.objectContaining({ msg: 'Project deleted', projectId: project.id, agentSessions: null }));
+    });
+
     it('logs a folder that fails to be removed, with the rows already deleted', async () => {
       const { deps, service } = setup();
       const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
@@ -329,9 +358,24 @@ describe('project service', () => {
 
       await service.removeLeftovers();
 
+      expect(deps.driver.deleteSessions.mock.calls).toEqual([['/data/projects/left-behind/workspace'], ['/data/projects/also-left/workspace']]);
       expect(deps.workspaces.remove.mock.calls).toEqual([['left-behind'], ['also-left']]);
       expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Leftover project folder removed', projectId: 'left-behind' }));
       expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Leftover project folder removed', projectId: 'also-left' }));
+    });
+
+    it("keeps a folder whose agent sessions can't be deleted, so the next start tries both again", async () => {
+      const { deps, service } = setup();
+      deps.workspaces.projectIds.mockResolvedValue(['sessions-locked', 'free']);
+      deps.driver.deleteSessions.mockRejectedValueOnce(new Error('EPERM'));
+      const logRecords = captureLog();
+
+      await service.removeLeftovers();
+
+      expect(deps.workspaces.remove.mock.calls).toEqual([['free']]);
+      expect(logRecords).toContainEqual(
+        expect.objectContaining({ level: 40, projectId: 'sessions-locked', err: expect.objectContaining({ message: 'EPERM' }) }),
+      );
     });
 
     it('logs a folder that still cannot be removed and goes on to the next', async () => {

@@ -5,6 +5,7 @@ import type { ProjectsRepo } from '../db/projects.js';
 import type { Build, Project } from '../db/schema.js';
 import type { TurnsRepo } from '../db/turns.js';
 import type { Logger } from 'pino';
+import type { AgentDriver } from '../agent/AgentDriver.js';
 import { NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
@@ -20,11 +21,12 @@ export interface CreateProjectInput {
 
 export interface ProjectServiceDeps {
   projects: Pick<ProjectsRepo, 'create' | 'get' | 'getById' | 'listByOwner' | 'setTitle' | 'delete'>;
-  workspaces: Pick<WorkspaceService, 'create' | 'remove' | 'projectIds'>;
+  workspaces: Pick<WorkspaceService, 'create' | 'remove' | 'projectIds' | 'pathFor'>;
   builds: Pick<BuildsRepo, 'listByProject' | 'latest'>;
   turns: Pick<TurnsRepo, 'findActive'>;
   events: Pick<EventService, 'append' | 'end'>;
   sessions: Pick<SessionService, 'close'>;
+  driver: Pick<AgentDriver, 'deleteSessions'>;
   claims: Pick<ProjectClaims, 'claim' | 'held'>;
 }
 
@@ -49,23 +51,36 @@ export interface ProjectService {
   rename(ownerId: string, id: string, title: string): ApiProject;
   /**
    * Deletes `ownerId`'s project, holding its `deleting` claim throughout:
-   * closes its open session, deletes its rows, ends its event stream, and
-   * removes its folder. A session that fails to close and a folder that fails
-   * to be removed are logged and leave the delete complete; the folder is
-   * removed by `removeLeftovers` at the next start. Throws `NotFound`
+   * closes its open session, deletes the agent's saved sessions, deletes its
+   * rows, ends its event stream, and removes its folder. Each failure is
+   * logged and leaves the delete complete. When the agent's sessions or the
+   * folder can't be deleted, the folder stays, and `removeLeftovers` retries
+   * both at the next start. Throws `NotFound`
    * for an unknown or another owner's project, `TurnActive` while the project
    * has a `queued` or `running` turn, and the refusal of other work holding
    * the project. `logger` records the deletion with the request's ID.
    */
   delete(ownerId: string, id: string, logger: Logger): Promise<void>;
   /**
-   * Removes every project folder that has no project and no claim: what a
-   * delete could not remove. Logs each folder removed and each that fails.
+   * Deletes the agent's saved sessions for, then removes, every project
+   * folder that has no project and no claim: what a delete could not remove.
+   * A folder whose sessions can't be deleted stays for the next start. Logs
+   * each folder removed and each failure.
    */
   removeLeftovers(): Promise<void>;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
+  /** Deletes the agent's saved sessions for the project's workspace, returning how many, or null after logging a failure. */
+  async function deleteAgentSessions(projectId: string, logger: Logger): Promise<number | null> {
+    try {
+      return await deps.driver.deleteSessions(deps.workspaces.pathFor(projectId));
+    } catch (err) {
+      logger.warn({ projectId, err }, "The agent's sessions for the project could not be deleted; they are deleted at the next start");
+      return null;
+    }
+  }
+
   return {
     async create(ownerId, { title, avenue }) {
       const id = randomUUID();
@@ -121,9 +136,11 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
         await deps.sessions.close(id).catch((err: unknown) => {
           logger.warn({ projectId: id, err }, "The deleted project's session could not be closed");
         });
+        const agentSessions = await deleteAgentSessions(id, logger);
         deps.projects.delete(id);
         deps.events.end(id);
-        logger.info({ projectId: id }, 'Project deleted');
+        logger.info({ projectId: id, agentSessions }, 'Project deleted');
+        if (agentSessions === null) return;
         await deps.workspaces.remove(id).catch((err: unknown) => {
           logger.warn({ projectId: id, err }, "The deleted project's folder could not be removed; it is removed at the next start");
         });
@@ -135,6 +152,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
     async removeLeftovers() {
       for (const id of await deps.workspaces.projectIds()) {
         if (deps.projects.getById(id) || deps.claims.held(id)) continue;
+        if ((await deleteAgentSessions(id, log)) === null) continue;
         try {
           await deps.workspaces.remove(id);
           log.info({ projectId: id }, 'Leftover project folder removed');

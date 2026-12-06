@@ -79,7 +79,7 @@ function buildBackEnd(cfg: Config): BackEnd {
   const deps: Deps = {
     users: createUsersRepo(db),
     settings,
-    projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions, claims }),
+    projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions, driver, claims }),
     avenues,
     turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner, claims }),
     messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
