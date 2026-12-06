@@ -18,6 +18,7 @@ import { createAvenueService, type AvenueService } from '../services/avenues.js'
 import { createBuildService, type BuildService } from '../services/builds.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from './index.js';
+import { createProjectClaims } from '../services/claims.js';
 
 const CRITERIA: BuildSuggestion = { framework: 'tilt', principle: 'Criteria', suggestion: 'Name what a strong answer includes.', reason: 'Students do better when they see the criteria first.' };
 const PURPOSE: BuildSuggestion = { framework: 'tilt', principle: 'Purpose', suggestion: 'Say what the quiz prepares students for.', reason: 'Knowing why the work matters raises motivation.' };
@@ -54,7 +55,7 @@ describe('CDK tools', () => {
     workspaces = createWorkspaceService({ dataDir });
     events = createEventService(createEventsRepo(db));
     builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims: createProjectClaims() });
     suggestions = createSuggestionStore();
   });
 

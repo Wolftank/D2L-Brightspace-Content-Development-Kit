@@ -41,6 +41,9 @@ export interface WorkspaceService {
   /** Removes the project's directory, its workspace and builds included. */
   remove(projectId: string): Promise<void>;
 
+  /** The id of every project with a directory under `<dataDir>/projects`. */
+  projectIds(): Promise<string[]>;
+
   /**
    * A content hash over the sorted relative paths and contents of `out/`.
    * Stable across runs when `out/` is unchanged; changes on any add, edit,
@@ -119,6 +122,16 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     await removeWithRetry(projectDir(projectId));
   }
 
+  async function projectIds(): Promise<string[]> {
+    try {
+      const entries = await fs.readdir(join(deps.dataDir, 'projects'), { withFileTypes: true });
+      return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw err;
+    }
+  }
+
   async function hashOutput(projectId: string): Promise<string> {
     return hashDir(join(await locate(projectId), 'out'));
   }
@@ -140,6 +153,7 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     create,
     startOutput,
     remove,
+    projectIds,
     hashOutput,
     starterHash: (avenue) => hashDir(starterDir(avenue)),
     copyOutput,

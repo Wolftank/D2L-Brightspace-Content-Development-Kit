@@ -15,6 +15,7 @@ import type { Deps } from '../deps.js';
 import { createFileService, MAX_FILE_BYTES } from '../services/files.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
 import { captureLog } from '../test/log.js';
+import { createProjectClaims } from '../services/claims.js';
 
 const FIXTURES = join(import.meta.dirname, '..', 'services', '__fixtures__', 'files');
 
@@ -38,7 +39,7 @@ describe('project files', () => {
     const projects = createProjectsRepo(db);
     const deps = {
       users: createUsersRepo(db),
-      files: createFileService({ projects, files: createFilesRepo(db), workspaces }),
+      files: createFileService({ projects, files: createFilesRepo(db), workspaces, claims: createProjectClaims() }),
       preview: { origin: 'http://preview.localhost:3000', appOrigin: 'http://127.0.0.1:5173' },
       projects: { create: unused, get: unused, list: unused },
     } as unknown as Deps;

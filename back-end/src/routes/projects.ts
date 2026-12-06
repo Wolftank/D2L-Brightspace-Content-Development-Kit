@@ -49,5 +49,10 @@ export function projectsRouter(deps: Deps): Router {
     res.status(200).json({ project } satisfies UpdateProjectResponse);
   });
 
+  router.delete('/projects/:projectId', async (req, res) => {
+    await deps.projects.delete(req.user.id, req.params.projectId, req.log);
+    res.status(204).end();
+  });
+
   return router;
 }

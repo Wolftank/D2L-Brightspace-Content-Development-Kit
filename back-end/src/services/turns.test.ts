@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { File, Message, Project, Turn } from '../db/schema.js';
 import type { QueueTurnInput, QueueTurnResult } from '../db/turns.js';
-import { FilesNotInProject, NotFound, TurnActive } from '../errors.js';
+import { AvenueChanging, FilesNotInProject, NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
+import { createProjectClaims } from './claims.js';
 import { createTurnService, type TurnServiceDeps } from './turns.js';
 
 const CONTENT = [{ type: 'text' as const, text: 'Build a self-check on mitosis' }];
@@ -28,6 +29,7 @@ function setup(queueResult?: (input: QueueTurnInput) => QueueTurnResult) {
       ),
     },
     runner: { executeTurn: vi.fn(async () => {}), cancel: vi.fn() },
+    claims: createProjectClaims(),
   } satisfies TurnServiceDeps;
   return { deps, service: createTurnService(deps) };
 }
@@ -65,6 +67,26 @@ describe('turn service', () => {
     expect(() => service.start(ownerId, projectId, CONTENT, log)).toThrow(NotFound);
     expect(deps.turns.queue).not.toHaveBeenCalled();
     expect(deps.runner.executeTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an avenue change', 'changing_avenue' as const, AvenueChanging],
+    ['a delete', 'deleting' as const, NotFound],
+  ])('is refused while %s holds the project, without queueing anything', (_case, work, refusal) => {
+    const { deps, service } = setup();
+    deps.claims.claim('project-1', work);
+
+    expect(() => service.start('owner-1', 'project-1', CONTENT, log)).toThrow(refusal);
+    expect(deps.turns.queue).not.toHaveBeenCalled();
+  });
+
+  it('queues while a file is being uploaded to the project', () => {
+    const { deps, service } = setup();
+    deps.claims.claim('project-1', 'uploading');
+
+    service.start('owner-1', 'project-1', CONTENT, log);
+
+    expect(deps.turns.queue).toHaveBeenCalledOnce();
   });
 
   it("queues file blocks that name the project's files", () => {

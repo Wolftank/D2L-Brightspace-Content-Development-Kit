@@ -69,6 +69,10 @@ export function updateProject(projectId: string, input: UpdateProjectRequest): P
   return json('/api/projects/' + encodeURIComponent(projectId), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
 }
 
+export async function deleteProject(projectId: string): Promise<void> {
+  await request('/api/projects/' + encodeURIComponent(projectId), { method: 'DELETE' });
+}
+
 export function getProject(projectId: string): Promise<ProjectResponse> {
   return json(`/api/projects/${projectId}`);
 }

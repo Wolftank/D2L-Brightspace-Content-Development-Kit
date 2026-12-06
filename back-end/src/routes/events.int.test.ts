@@ -13,10 +13,11 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps } from '../test/deps.js';
+import { fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createProjectService } from '../services/projects.js';
 import { openSse } from '../test/sse.js';
+import { createProjectClaims } from '../services/claims.js';
 
 describe('GET /api/projects/:projectId/events', () => {
   let db: Db;
@@ -32,10 +33,13 @@ describe('GET /api/projects/:projectId/events', () => {
       users: { ensureLocalUser: () => owner, get: (id) => (id === owner.id ? owner : undefined) },
       projects: createProjectService({
         projects,
-        workspaces: { create: async () => {}, remove: async () => {} },
+        workspaces: { create: async () => {}, remove: async () => {}, projectIds: async () => [], pathFor: (id) => id },
         builds: createBuildsRepo(db),
         turns: createTurnsRepo(db),
         events: service,
+        sessions: noSessions,
+        driver: noAgentSessions,
+        claims: createProjectClaims(),
       }),
       events: service,
       ...overrides,
@@ -316,5 +320,17 @@ describe('GET /api/projects/:projectId/events', () => {
 
     setIntervalSpy.mockRestore();
     clearIntervalSpy.mockRestore();
+  });
+
+  it('ends the stream when the project is deleted, and a reconnect gets 404', async () => {
+    await startServer(eventDeps());
+    const { res } = await openSse(port, `/api/projects/${project.id}/events`);
+    const ended = new Promise<void>((resolve) => res.once('end', resolve));
+
+    const deleted = await request(`http://127.0.0.1:${port}`).delete(`/api/projects/${project.id}`);
+    await ended;
+
+    expect(deleted.status).toBe(204);
+    expect((await request(`http://127.0.0.1:${port}`).get(`/api/projects/${project.id}/events`)).status).toBe(404);
   });
 });

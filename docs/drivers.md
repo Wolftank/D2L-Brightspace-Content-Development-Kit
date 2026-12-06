@@ -120,6 +120,8 @@ Each event goes out in response to a message from the stream; nothing is sent on
 
 **State.** Transcripts are stored per workspace under the configuration directory and pruned after `cleanupPeriodDays`. `CLAUDE_CONFIG_DIR` relocates transcripts, settings, and sign-in together.
 
+**Deleting a project's sessions, measured 2026-12-05 (SDK 0.3.332, CLI 2.1.332, Windows).** `listSessions({ dir, includeWorktrees: false })` lists the sessions saved for the workspace, and `deleteSession(id, { dir })` deletes each one's `.jsonl` transcript and its subfolder. The SDK reads `CLAUDE_CONFIG_DIR` from the back end's own environment, the same value the driver gives the agent, so both look in one folder. The driver deletes every session listed, not only the project's current `sessionId`, because a session that could not be reopened leaves an earlier one behind. A live run against a throwaway configuration directory, two sessions in one workspace at $0.0046, deleted both transcripts. It left `projects/<workspace>/` empty, since the SDK has no call that removes it, and wrote no project entry to `.claude.json` and no file history. If `deleteSession` deletes a transcript and then fails on its subfolder, the session is no longer listed, so the subfolder stays.
+
 **Windows.** The SDK bundles the binary.
 
 **Gaps.** No OS sandbox on native Windows, so local mode on Windows runs layers 1 to 3 only. The turn boundary inside a kept-open query — a `result` message per instructor message — is confirmed (see "Keeping a session open"). Remaining open question after the first spike (issue #24): the exact behavior of `permissions.additionalDirectories`, which this spike did not exercise.
