@@ -242,6 +242,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
     async () => {
       const claudeFolder = throwawayClaudeFolder()!;
       const sessionIds: string[] = [];
+      let costUsd = 0;
       // Two sessions in one workspace, as when a session that can't be resumed starts fresh.
       for (let i = 0; i < 2; i++) {
         const session = await driver.open(baseRequest(workspaceDir, skillsDir));
@@ -250,6 +251,7 @@ describe('ClaudeAgentDriver, live SDK', () => {
         const result = await turn.result;
         expect(result.status).toBe('completed');
         sessionIds.push(result.sessionId!);
+        costUsd += result.usage?.costUsd ?? 0;
         await session.close();
       }
       const before = await listTree(claudeFolder);
@@ -258,10 +260,12 @@ describe('ClaudeAgentDriver, live SDK', () => {
       const deleted = await driver.deleteSessions(workspaceDir);
 
       const after = await listTree(claudeFolder);
+      console.log(`Cost of both turns: $${costUsd.toFixed(4)}`);
       console.log(`Claude's folder before the delete:\n${before.join('\n')}\n\nRemoved by the delete:\n${before.filter((path) => !after.includes(path)).join('\n')}\n\nLeft after the delete:\n${after.join('\n')}`);
       expect(deleted).toBe(2);
       expect(await listSessions({ dir: workspaceDir, includeWorktrees: false })).toEqual([]);
       for (const sessionId of sessionIds) {
+        expect(before.some((path) => path.includes(sessionId))).toBe(true);
         expect(await getSessionInfo(sessionId, { dir: workspaceDir })).toBeUndefined();
         expect(after.some((path) => path.includes(sessionId))).toBe(false);
       }
