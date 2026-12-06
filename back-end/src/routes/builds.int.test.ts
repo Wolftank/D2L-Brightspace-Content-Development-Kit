@@ -20,10 +20,10 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps, idleRunner } from '../test/deps.js';
+import { fakeDeps, idleRunner, noAgentSessions, noSessions } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createBuildService, type BuildService } from '../services/builds.js';
-import { createProjectChanges, type ProjectChanges } from '../services/changes.js';
+import { createProjectClaims, type ProjectClaims } from '../services/claims.js';
 import { createProjectService } from '../services/projects.js';
 import { createRestoreService } from '../services/restores.js';
 import { createTurnService } from '../services/turns.js';
@@ -39,7 +39,7 @@ describe('build routes', () => {
   let workspaces: WorkspaceService;
   let builds: BuildService;
   let events: EventService;
-  let changes: ProjectChanges;
+  let claims: ProjectClaims;
   let deps: Deps;
 
   async function provisionedProject(id: string, ownerId: string, title: string): Promise<void> {
@@ -56,15 +56,14 @@ describe('build routes', () => {
     events = createEventService(createEventsRepo(db));
     builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
     const turns = createTurnsRepo(db);
-    changes = createProjectChanges({ turns });
+    claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns, events }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns, events, sessions: noSessions, driver: noAgentSessions, claims }),
       builds,
       events,
-      changes,
-      restores: createRestoreService({ builds, projects: projectsRepo, workspaces, changes, events }),
-      turns: createTurnService({ projects: projectsRepo, turns, files: createFilesRepo(db), runner: idleRunner }),
+      restores: createRestoreService({ builds, projects: projectsRepo, workspaces, turns, events, claims }),
+      turns: createTurnService({ projects: projectsRepo, turns, files: createFilesRepo(db), runner: idleRunner, claims }),
     });
 
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
@@ -307,7 +306,7 @@ describe('build routes', () => {
       };
       const server = createApp({
         ...deps,
-        restores: createRestoreService({ builds, projects: projectsRepo, workspaces: heldWorkspaces, changes, events }),
+        restores: createRestoreService({ builds, projects: projectsRepo, workspaces: heldWorkspaces, turns: createTurnsRepo(db), events, claims }),
       });
 
       const restore = request(server).post(`/api/builds/${first.id}/restore`).then((res) => res);

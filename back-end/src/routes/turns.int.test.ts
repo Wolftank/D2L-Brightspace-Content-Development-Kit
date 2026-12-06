@@ -17,7 +17,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo, type TurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { defaultSettings, fakeDeps } from '../test/deps.js';
+import { defaultSettings, fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner } from '../pipeline/runner.js';
 import { createSessionService, type SessionService } from '../pipeline/sessions.js';
@@ -27,6 +27,7 @@ import { createMessageService } from '../services/messages.js';
 import { createProjectService } from '../services/projects.js';
 import { createTurnService } from '../services/turns.js';
 import { createWorkspaceService } from '../services/workspaces.js';
+import { createProjectClaims } from '../services/claims.js';
 
 /** An agent that writes the request into out/draft.txt, then works until cancelled. */
 function stoppableAgent(): Pick<AgentDriver, 'open'> {
@@ -116,10 +117,11 @@ describe('POST /api/turns/:turnId/cancel', () => {
       settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
     });
+    const claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events }),
-      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, driver: noAgentSessions, claims }),
+      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner, claims }),
       messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
       builds,
       events,

@@ -394,5 +394,9 @@ export function createScriptedAgentDriver(): AgentDriver {
     async open(req: SessionRequest): Promise<AgentSession> {
       return createScriptedSession(req.sessionId ?? SESSION_ID, req.workspaceDir, req.tools);
     },
+
+    async deleteSessions() {
+      return 0;
+    },
   };
 }

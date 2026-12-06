@@ -29,6 +29,12 @@ export interface AgentDriver {
 
   /** Opens a session in a workspace, reopening `sessionId` when given. */
   open(req: SessionRequest): Promise<AgentSession>;
+
+  /**
+   * Deletes every session the agent saved on this computer for `workspaceDir`,
+   * for a deleted project, and returns how many it deleted.
+   */
+  deleteSessions(workspaceDir: string): Promise<number>;
 }
 
 export interface ProbeResult {

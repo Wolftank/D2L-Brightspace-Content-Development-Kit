@@ -19,7 +19,7 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { defaultSettings, fakeDeps } from '../test/deps.js';
+import { defaultSettings, fakeDeps, noAgentSessions, noSessions } from '../test/deps.js';
 import { KIT_DIR } from '../kit.js';
 import { createEventService, type EventService } from '../pipeline/events.js';
 import { createRunner } from '../pipeline/runner.js';
@@ -32,6 +32,7 @@ import { createProjectService } from '../services/projects.js';
 import { createTurnService } from '../services/turns.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
 import { captureLog, type LogRecord } from '../test/log.js';
+import { createProjectClaims } from '../services/claims.js';
 
 /**
  * R8 (#68): the project, message and build routes, including every error
@@ -197,14 +198,15 @@ describe('R8 regression: project, message and build routes', () => {
       settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
     });
+    const claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events }),
-      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, driver: noAgentSessions, claims }),
+      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner, claims }),
       messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
       builds,
       events,
-      files: createFileService({ projects: projectsRepo, files: createFilesRepo(db), workspaces }),
+      files: createFileService({ projects: projectsRepo, files: createFilesRepo(db), workspaces, claims }),
     });
     deps.users.ensureLocalUser();
   });

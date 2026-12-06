@@ -1,8 +1,8 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { AgentSettings, BuildableAvenue, BuildSuggestion } from '@cdk/contract';
-import type { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, listSessions, type Query, type SDKAssistantMessage, type SDKMessage, type SDKResultMessage, type SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
@@ -17,7 +17,6 @@ import { createSuggestionStore } from '../pipeline/suggestions.js';
 import { log } from '../log.js';
 import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
-import { createProjectChanges } from '../services/changes.js';
 import { attachmentFor, createFileService } from '../services/files.js';
 import { createRestoreService } from '../services/restores.js';
 import { createWorkspaceService } from '../services/workspaces.js';
@@ -25,6 +24,7 @@ import { createCdkTools } from '../tools/index.js';
 import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
 import { renderProjectInstructions, restoredVersionNote } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnInput, TurnResult } from './AgentDriver.js';
+import { createProjectClaims } from '../services/claims.js';
 
 /** Every message the agent's queries have sent, oldest first. */
 const received: SDKMessage[] = [];
@@ -68,6 +68,29 @@ beforeAll(async () => {
     );
   }
 }, 20_000);
+
+/**
+ * The CLAUDE_CONFIG_DIR the agent and the SDK both read, when it is set to a
+ * folder other than the real `~/.claude`, so a test that deletes sessions
+ * never touches the instructor's own Claude folder.
+ */
+function throwawayClaudeFolder(): string | undefined {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (!dir || resolve(dir).toLowerCase() === resolve(homedir(), '.claude').toLowerCase()) return undefined;
+  return dir;
+}
+
+/** Every path under `dir`, relative and `/`-joined, sorted. */
+async function listTree(dir: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const paths: string[] = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    paths.push(entry.isDirectory() ? `${rel}/` : rel);
+    if (entry.isDirectory()) paths.push(...(await listTree(join(dir, entry.name), rel)));
+  }
+  return paths.sort();
+}
 
 function baseRequest(workspaceDir: string, skillsDir: string, sessionId: string | null = null): SessionRequest {
   return {
@@ -215,6 +238,42 @@ describe('ClaudeAgentDriver, live SDK', () => {
     if (second.init.effort !== undefined) expect(second.init.effort).toBe('low');
   }, 120_000);
 
+  it.skipIf(!throwawayClaudeFolder())(
+    "deletes every session the workspace had from Claude's folder (needs a throwaway CLAUDE_CONFIG_DIR)",
+    async () => {
+      const claudeFolder = throwawayClaudeFolder()!;
+      const sessionIds: string[] = [];
+      let costUsd = 0;
+      // Two sessions in one workspace, as when a session that can't be resumed starts fresh.
+      for (let i = 0; i < 2; i++) {
+        const session = await driver.open(baseRequest(workspaceDir, skillsDir));
+        const turn = session.send({ text: 'Reply with only the word ok.', attachments: [] }, SETTINGS, { maxSteps: 2, maxBudgetUsd: 1 }, new AbortController().signal);
+        await drain(turn.events);
+        const result = await turn.result;
+        expect(result.status).toBe('completed');
+        sessionIds.push(result.sessionId!);
+        costUsd += result.usage?.costUsd ?? 0;
+        await session.close();
+      }
+      const before = await listTree(claudeFolder);
+      expect((await listSessions({ dir: workspaceDir, includeWorktrees: false })).map((info) => info.sessionId).sort()).toEqual([...sessionIds].sort());
+
+      const deleted = await driver.deleteSessions(workspaceDir);
+
+      const after = await listTree(claudeFolder);
+      console.log(`Cost of both turns: $${costUsd.toFixed(4)}`);
+      console.log(`Claude's folder before the delete:\n${before.join('\n')}\n\nRemoved by the delete:\n${before.filter((path) => !after.includes(path)).join('\n')}\n\nLeft after the delete:\n${after.join('\n')}`);
+      expect(deleted).toBe(2);
+      expect(await listSessions({ dir: workspaceDir, includeWorktrees: false })).toEqual([]);
+      for (const sessionId of sessionIds) {
+        expect(before.some((path) => path.includes(sessionId))).toBe(true);
+        expect(await getSessionInfo(sessionId, { dir: workspaceDir })).toBeUndefined();
+        expect(after.some((path) => path.includes(sessionId))).toBe(false);
+      }
+    },
+    120_000,
+  );
+
   it('refuses a Write outside the workspace', async () => {
     // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:
     // "`/` is workspace-relative"), so a path outside workspaceDir matches
@@ -333,9 +392,9 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    const changes = createProjectChanges({ turns: createTurnsRepo(db) });
-    const avenues = createAvenueService({ projects, workspaces, changes, events });
-    const restores = createRestoreService({ builds, projects, workspaces, changes, events });
+    const claims = createProjectClaims();
+    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims });
+    const restores = createRestoreService({ builds, projects, workspaces, turns: createTurnsRepo(db), events, claims });
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     const project = projects.create({ id: 'live-project', ownerId, title: 'Photosynthesis check', avenue });
     await workspaces.create(project.id, avenue);
@@ -356,7 +415,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
       });
     };
     const session = await reopen(null);
-    const files = createFileService({ projects, files: createFilesRepo(db), workspaces });
+    const files = createFileService({ projects, files: createFilesRepo(db), workspaces, claims });
     const storedAvenue = () => projects.getById(project.id)?.avenue;
     return { ownerId, project, workspaces, workspaceDir, builds, restores, files, checks, suggestions, session, reopen, storedAvenue };
   }

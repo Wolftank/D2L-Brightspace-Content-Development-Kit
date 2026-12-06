@@ -1,17 +1,19 @@
 import type { Project as ApiProject, BuildableAvenue } from '@cdk/contract';
 import type { ProjectsRepo } from '../db/projects.js';
-import { NotFound } from '../errors.js';
+import type { TurnsRepo } from '../db/turns.js';
+import { NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
-import type { ProjectChanges } from './changes.js';
+import type { ProjectClaims } from './claims.js';
 import { toApi } from './projects.js';
 import type { WorkspaceService } from './workspaces.js';
 
 export interface AvenueServiceDeps {
   projects: Pick<ProjectsRepo, 'get' | 'getById' | 'setAvenue'>;
   workspaces: Pick<WorkspaceService, 'startOutput'>;
-  changes: Pick<ProjectChanges, 'run'>;
+  turns: Pick<TurnsRepo, 'findActive'>;
   events: Pick<EventService, 'append'>;
+  claims: Pick<ProjectClaims, 'claim'>;
 }
 
 /** Sets a project's avenue, when the agent picks it and when the instructor changes it. */
@@ -25,10 +27,10 @@ export interface AvenueService {
   set(projectId: string, avenue: BuildableAvenue): Promise<ApiProject>;
 
   /**
-   * `set` on `ownerId`'s project, between its turns. Throws `NotFound` for an
-   * unknown or another owner's project, `TurnActive` while the project has a
-   * `queued` or `running` turn, and `ProjectChanging` while an earlier change
-   * to the project is still at work.
+   * `set` on `ownerId`'s project, between its turns, holding the project's
+   * `changing_avenue` claim. Throws `NotFound` for an unknown or another
+   * owner's project, `TurnActive` while the project has a `queued` or
+   * `running` turn, and the refusal of other work holding the project.
    */
   setForOwner(ownerId: string, projectId: string, avenue: BuildableAvenue): Promise<ApiProject>;
 }
@@ -52,7 +54,14 @@ export function createAvenueService(deps: AvenueServiceDeps): AvenueService {
 
     async setForOwner(ownerId, projectId, avenue) {
       if (!deps.projects.get(ownerId, projectId)) throw new NotFound();
-      return deps.changes.run(projectId, () => set(projectId, avenue));
+      const active = deps.turns.findActive(projectId);
+      if (active) throw new TurnActive(active.id);
+      const release = deps.claims.claim(projectId, 'changing_avenue');
+      try {
+        return await set(projectId, avenue);
+      } finally {
+        release();
+      }
     },
   };
 }

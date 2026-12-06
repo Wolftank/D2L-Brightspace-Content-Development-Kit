@@ -83,6 +83,8 @@ What is logged:
 | `Build created` and `Build checked`, with the status, the QA result, and any error code, and `Build error` with the technical detail of a failed copy or QA gate run | `projectId`, `turnId`, and `buildId` |
 | `A CDK tool failed`, and `Agent process error output` for what the agent process writes to standard error | the tool, or the workspace |
 | `File uploaded`, with the file's type and size, and `File not accepted`, with the reason (`type` or `empty`) and the size. A file over 20 MB is refused before it is read, so only its `Request completed` record shows it | `reqId`, `projectId`, and `fileId` |
+| `Project deleted`, with `agentSessions`, the number of the agent's saved sessions deleted, and never the title. Warnings when the project's session can't be closed, its agent sessions can't be deleted, or its folder can't be removed; the last two leave the folder for the next start | `reqId` and `projectId` |
+| `Leftover project folder removed` at startup, for each folder a delete left behind, or `Leftover project folder could not be removed` | `projectId` |
 | `Instructor message` and `Agent reply`, with their text, and `Uploaded file name`, at `debug` only | `turnId` and `messageId`, or `fileId` |
 
 Every response carries its request ID in `X-Request-Id`, and an `internal_error` body repeats it as `error.requestId`, so a failed request can be found by searching the log for its ID. From there, `turnId` and `buildId` lead to the turn the request queued and the build the turn made.
@@ -123,7 +125,7 @@ The folder stays small. A new file starts each day and whenever the current one 
 - `db/` — the Drizzle schema, migrations, `openDb`, and the repositories
 - `routes/` — one file per resource's routes, each calling one service
 - `preview/` — the preview origin, `http://preview.localhost:<PORT>`: the emulator player and the files of ready builds, kept off the app's origin
-- `services/` — the project, turn, message, file, workspace, and build services the routes and the pipeline call
+- `services/` — the project, turn, message, file, workspace, and build services the routes and the pipeline call, and the project claims that keep work on one project from overlapping
 - `agent/` — the `AgentDriver` interface, the Claude driver, and `createAgentDriver`, which builds the driver `AGENT_DRIVER` names
 - `pipeline/` — the runner and the session service, emitting events to the event stream
 - `deploy/` — the D2L API client; see its own README for why this is the piece most likely to need real design work

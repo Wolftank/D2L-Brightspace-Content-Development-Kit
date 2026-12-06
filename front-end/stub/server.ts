@@ -405,6 +405,14 @@ function createProject(body: unknown): CreateProjectResponse {
   return { project };
 }
 
+/** Deletes the project with its builds and ends its event streams, refusing while a turn is active, as the back end does. */
+function deleteProject(state: ProjectState): void {
+  if (state.activeTurn) throw new HttpError('turn_active', { turnId: state.activeTurn.id });
+  for (const build of state.builds) builds.delete(build.id);
+  for (const drop of [...state.streamDrops]) drop();
+  projects.delete(state.project.id);
+}
+
 /** Changes the avenue first, as the back end does, so a refused avenue change renames nothing. */
 function updateProject(state: ProjectState, body: unknown): UpdateProjectResponse {
   const { title, avenue } = (body ?? {}) as Partial<UpdateProjectRequest>;
@@ -615,6 +623,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (method === 'POST' && !id) return sendJson(res, 201, createProject(await readJson(req)));
     if (id && !sub && method === 'GET') return sendJson(res, 200, projectView(getProject(id)));
     if (id && !sub && method === 'PATCH') return sendJson(res, 200, updateProject(getProject(id), await readJson(req)));
+    if (id && !sub && method === 'DELETE') {
+      deleteProject(getProject(id));
+      res.writeHead(204).end();
+      return;
+    }
     if (id && sub === 'files' && method === 'GET') {
       return sendJson(res, 200, { items: getProject(id).files } satisfies FileListResponse);
     }

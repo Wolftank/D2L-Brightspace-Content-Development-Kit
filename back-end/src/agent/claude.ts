@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   createSdkMcpServer,
+  deleteSession,
+  listSessions,
   query,
   tool,
   type HookCallback,
@@ -886,6 +888,18 @@ export function createClaudeAgentDriver(): AgentDriver {
       // project already in progress.
       await writeWorkspaceFiles(req);
       return createClaudeSession(req);
+    },
+
+    // A project can have several sessions, since one that can't be resumed
+    // starts fresh and only the latest id is stored, so every session for the
+    // workspace is deleted. The SDK reads CLAUDE_CONFIG_DIR from this process,
+    // the same value agentEnv() hands the agent.
+    async deleteSessions(workspaceDir) {
+      const sessions = await listSessions({ dir: workspaceDir, includeWorktrees: false });
+      for (const { sessionId } of sessions) {
+        await deleteSession(sessionId, { dir: workspaceDir });
+      }
+      return sessions.length;
     },
   };
 }
