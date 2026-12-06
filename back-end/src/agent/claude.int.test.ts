@@ -373,7 +373,8 @@ describe('Claude sign-in', () => {
     vi.doUnmock('node:child_process');
     vi.resetModules();
     vi.unstubAllEnvs();
-    await fs.rm(configDir, { recursive: true, force: true });
+    // The packaged Claude Code can still be writing to its config folder just after it closes, so the removal retries
+    await fs.rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('reports the packaged Claude Code signed out with no login, and signed in with one', async () => {
