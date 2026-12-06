@@ -4,6 +4,7 @@ import { getProject } from './api/client';
 import { ProjectWorkspace } from './ProjectWorkspace';
 import { ProjectList } from './projects/ProjectList';
 import { AppHeader } from './projects/AppHeader';
+import { usePageTitle } from './usePageTitle';
 import './App.css';
 
 export function App() {
@@ -24,11 +25,12 @@ function OpenProject({ projectId }: { projectId: string }) {
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [projectId, attempt]);
+  usePageTitle('Open project');
   if (result) return <ProjectWorkspace initialProject={result.project} initialTurnId={result.activeTurn?.id} />;
-  return <main className="app-shell"><AppHeader /><section className="intro" aria-labelledby="page-title">
+  return <div className="app-shell"><AppHeader /><main><section className="intro" aria-labelledby="page-title">
     <h1 id="page-title">Open project</h1>
     {failed ? <><p role="alert">Unable to open this project. It may be unavailable, or the service could not be reached.</p>
       <button onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Try opening again</button></>
       : <p role="status">Opening your project…</p>}
-  </section></main>;
+  </section></main></div>;
 }

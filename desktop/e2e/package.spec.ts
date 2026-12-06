@@ -98,7 +98,17 @@ test('the app opens the CDK window and leaves no processes when closed', async (
   const menu = await app.evaluate(({ Menu }) =>
     Menu.getApplicationMenu()?.items.map((item) => ({ label: item.label, items: item.submenu?.items.map((entry) => entry.label) })),
   );
-  expect(menu).toEqual([{ label: 'Help', items: ['Open logs folder'] }]);
+  expect(menu).toEqual([
+    { label: 'View', items: ['Zoom in', 'Zoom out', 'Actual size'] },
+    { label: 'Help', items: ['Open logs folder'] },
+  ]);
+
+  // At 200% the 1280-pixel window is 640 CSS pixels wide, and the page still fits it.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
+    // The desktop tsconfig has no DOM types, so these checks are strings that run in the app window
+  await expect.poll(async () => Number(await window.evaluate('devicePixelRatio'))).toBeGreaterThanOrEqual(2);
+  expect(await window.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1));
 
   await app.close();
 

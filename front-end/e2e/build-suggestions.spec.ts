@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 
 test('only the latest build shows optional design suggestions', async ({ page }) => {
   await page.goto('/?new=1');
@@ -16,7 +16,7 @@ test('only the latest build shows optional design suggestions', async ({ page })
   await expect(section).toContainText('Multiple response formats');
   await expect(section).toContainText('optional and do not affect the download');
   await expect(build.getByRole('link', { name: 'Download SCORM package' })).toBeVisible();
-  expect((await new AxeBuilder({ page }).include('.build-suggestions').analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'build suggestions');
 
   await page.getByLabel('Describe a change').fill('Add a review question.');
   await page.getByRole('button', { name: 'Send' }).click();

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 for (const failedFirst of [false, true]) {
   test(`conversation ${failedFirst ? 'recovers from QA failure' : 'refines a ready build'} and restores on reload`, async ({ page }) => {
@@ -38,7 +38,7 @@ for (const failedFirst of [false, true]) {
     await page.goto('/?project=' + stored);
     await expect(thread.getByRole('article')).toHaveCount(4);
     await expect(page.getByText('Version 2', { exact: true })).toBeVisible();
-    expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()).violations).toEqual([]);
+    await expectAccessible(page, `conversation that ${failedFirst ? 'recovered from QA failure' : 'refined a ready build'}`);
     await page.setViewportSize({ width: 390, height: 844 });
     const chat = await page.getByRole('region', { name: 'Design' }).boundingBox();
     const build = await page.getByRole('region', { name: 'Build' }).boundingBox();

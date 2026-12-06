@@ -200,7 +200,7 @@ describe('F10 conversation', () => {
     emit({ seq: 1, kind: 'turn.cancelled', payload: { turnId: 'queued-turn' } });
     expect(screen.queryByRole('button', { name: 'Stopping…' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
-    expect(screen.getByText('Request stopped. You can send a follow-up.')).toHaveAttribute('role', 'status');
+    expect(within(screen.getByRole('log', { name: 'Build progress' })).getByText('Request stopped')).toBeInTheDocument();
   });
 
   it('shows a cancelled request in the conversation', async () => {

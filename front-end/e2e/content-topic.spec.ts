@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('creates, previews, and downloads a Content Topic with accessible role controls and D2L instructions', async ({ page }) => {
   test.setTimeout(60_000);
@@ -105,19 +105,7 @@ test('creates, previews, and downloads a Content Topic with accessible role cont
     guide.getByText(/SCORM ZIP/),
   ).not.toBeVisible();
 
-  expect(
-    (
-      await new AxeBuilder({ page })
-        .withTags([
-          'wcag2a',
-          'wcag2aa',
-          'wcag21a',
-          'wcag21aa',
-          'wcag22aa',
-        ])
-        .analyze()
-    ).violations,
-  ).toEqual([]);
+  await expectAccessible(page, 'content topic guide');
 
   await guide
     .getByRole('button', {

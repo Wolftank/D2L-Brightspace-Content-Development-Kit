@@ -4,6 +4,7 @@ import { listProjects, updateProject } from '../api/client';
 import { ProjectWorkspace } from '../ProjectWorkspace';
 import { AppHeader } from './AppHeader';
 import { ProjectTitle } from './ProjectTitle';
+import { usePageTitle } from '../usePageTitle';
 import './projects.css';
 
 const FORMATS: Record<Avenue, string> = { scorm: 'SCORM', topic: 'Content topic', widget: 'Widget', external: 'External activity' };
@@ -19,6 +20,7 @@ export function ProjectList() {
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [attempt]);
+  usePageTitle('My projects');
 
   async function rename(projectId: string, title: string) {
     const { project } = await updateProject(projectId, { title });
@@ -26,7 +28,7 @@ export function ProjectList() {
   }
 
   if (items?.length === 0) return <ProjectWorkspace />;
-  return <main className="app-shell"><AppHeader />
+  return <div className="app-shell"><AppHeader /><main>
     <section className="intro projects-intro" aria-labelledby="page-title">
       <div><p className="workspace-eyebrow">Course material workspace</p><h1 id="page-title">My projects</h1></div>
       <a className="new-project" href="/?new=1">New project</a>
@@ -44,5 +46,5 @@ export function ProjectList() {
           </dl>
         </li>)}</ul>}
     </section>
-  </main>;
+  </main></div>;
 }

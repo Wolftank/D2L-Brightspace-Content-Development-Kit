@@ -18,6 +18,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
 import { QaFindings } from './QaFindings';
 import { TemplatePicker } from './templates/TemplatePicker';
+import { usePageTitle } from './usePageTitle';
 
 function messageText(message: Message) {
   return message.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
@@ -159,6 +160,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
   const latestProject = updatedProject && project && updatedProject.id === project.id && updatedProject.updatedAt >= project.updatedAt ? updatedProject : project;
   const projectAvenue = latestProject?.avenue === 'scorm' || latestProject?.avenue === 'topic' ? latestProject.avenue : null;
   const format = projectAvenue ? FORMATS[projectAvenue].name : null;
+  usePageTitle(latestProject?.title ?? 'Create an activity');
 
   useEffect(() => { sessionStorage.setItem(draftKey, requestText); }, [draftKey, requestText]);
   useEffect(() => { if (agent.confirmed) messageBox.current?.focus(); }, [agent.confirmed]);
@@ -299,8 +301,9 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
     }
   }
 
-  return <main className="app-shell">
+  return <div className="app-shell">
     <AppHeader />
+    <main>
     <section className="intro" aria-labelledby="page-title">
       <p className="workspace-eyebrow">{!project ? 'Course material workspace' : format ? `Project · ${format}` : 'Project'}</p>
       <div className="title-row">
@@ -321,7 +324,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
             {message.role === 'instructor' && message.turnId && outcomes[message.turnId]?.status === 'cancelled' &&
               <p className="stopped-request">Request stopped.</p>}
             {message.role === 'instructor' && message.turnId && outcomes[message.turnId]?.status === 'failed' &&
-              <ErrorNotice failure={outcomes[message.turnId]?.failure ?? { message: 'This request could not be completed.', nextStep: 'try_later' }} disabled={cannotSend} onSignIn={() => void agent.start()}
+              <ErrorNotice failure={outcomes[message.turnId]?.failure ?? { message: 'This request could not be completed.', nextStep: 'try_later' }} announce={false} disabled={cannotSend} onSignIn={() => void agent.start()}
                 onSendAgain={() => void submitRequest(messageText(message), [], messageFiles(message))}
                 onEdit={() => { setRequestText(message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')); messageBox.current?.focus(); }}
                 onNewProject={startNewProject} onAskForFix={askForFix} />}
@@ -366,7 +369,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
             {activeTurnId && <button className="stop-request" type="button" disabled={stopping} onClick={() => void stopRequest()}>{stopping ? 'Stopping…' : 'Stop request'}</button>}
             <button disabled={cannotSend} type="submit">{sending ? 'Sending…' : isBuilding ? 'Working…' : 'Send'}</button>
           </div>
-          <div className="sr-only" role="status">{stopping ? 'Stopping request.' : turn.status === 'cancelled' && !activeTurnId ? 'Request stopped. You can send a follow-up.' : ''}</div>
+          <div className="sr-only" role="status">{stopping ? 'Stopping request.' : ''}</div>
           {attachmentNotice && <p role="alert" className="error">{attachmentNotice}</p>}
           {uploadError && <p className="error" role="alert">{uploadError}</p>}
           {activeStop?.error && <p className="error" role="alert">Unable to stop the request. {activeStop.error}</p>}
@@ -378,5 +381,6 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
         onEdit={() => messageBox.current?.focus()} onNewProject={startNewProject} />
       <PreviewPanel build={readyBuild} />
     </div>
-  </main>;
+    </main>
+  </div>;
 }

@@ -8,7 +8,8 @@ const MAX_TITLE = 160;
  * A project's title as a heading, with a quill button that turns it into a
  * field for renaming the project. Enter or the check button saves, and Esc or
  * the X button puts the old title back. Focus moves into the field when
- * editing starts, and back to the quill button when it ends.
+ * editing starts, and back to the quill button when it ends. A saved rename
+ * is announced as "Title saved."
  */
 export function ProjectTitle({ title, level, id, href, onRename }: {
   title: string;
@@ -23,6 +24,7 @@ export function ProjectTitle({ title, level, id, href, onRename }: {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const quill = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -62,6 +64,7 @@ export function ProjectTitle({ title, level, id, href, onRename }: {
     setError('');
     try {
       await onRename(next);
+      setSaved(true);
       finish();
     } catch (caught) {
       setError('Unable to rename the project. ' + (caught instanceof ApiError ? caught.message : 'Try again.'));
@@ -104,10 +107,10 @@ export function ProjectTitle({ title, level, id, href, onRename }: {
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
       </button>
     </> : <button ref={quill} type="button" className="icon-button" aria-label="Rename project" aria-describedby={headingId} title="Rename project"
-      onClick={() => { setDraft(title); setError(''); }}>
+      onClick={() => { setDraft(title); setError(''); setSaved(false); }}>
       <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
     </button>}
     {error && <p id={errorId} className="error title-error" role="alert">{error}</p>}
-    <span className="sr-only" role="status">{saving ? 'Saving the title…' : ''}</span>
+    <span className="sr-only" role="status">{saving ? 'Saving the title…' : saved ? 'Title saved.' : ''}</span>
   </div>;
 }
