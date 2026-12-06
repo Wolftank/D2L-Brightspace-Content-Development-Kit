@@ -23,6 +23,7 @@ import { createCdkTools } from '../tools/index.js';
 import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
 import { renderProjectInstructions } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnInput, TurnResult } from './AgentDriver.js';
+import { createProjectClaims } from '../services/claims.js';
 
 /** Every message the agent's queries have sent, oldest first. */
 const received: SDKMessage[] = [];
@@ -331,7 +332,8 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    const claims = createProjectClaims();
+    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims });
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     const project = projects.create({ id: 'live-project', ownerId, title: 'Photosynthesis check', avenue });
     await workspaces.create(project.id, avenue);
@@ -352,7 +354,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
       });
     };
     const session = await reopen(null);
-    const files = createFileService({ projects, files: createFilesRepo(db), workspaces });
+    const files = createFileService({ projects, files: createFilesRepo(db), workspaces, claims });
     const storedAvenue = () => projects.getById(project.id)?.avenue;
     return { ownerId, project, workspaces, workspaceDir, builds, files, checks, suggestions, session, reopen, storedAvenue };
   }

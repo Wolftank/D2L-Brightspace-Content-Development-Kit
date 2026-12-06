@@ -43,6 +43,14 @@ export class AvenueChanging extends Error {
   }
 }
 
+/** A file is being uploaded to the project; the caller must wait for the upload to finish. */
+export class FileUploading extends Error {
+  constructor() {
+    super('A file is being uploaded to the project');
+    this.name = 'FileUploading';
+  }
+}
+
 /** A turn was requested for a project whose workspace directory is gone. */
 export class WorkspaceMissing extends Error {
   constructor(message = 'Workspace missing') {
@@ -123,6 +131,7 @@ export const API_ERRORS = {
   turn_not_found: { status: 404, message: "This request doesn't exist.", nextStep: 'send_again' },
   turn_active: { status: 409, message: 'A request is already running for this project.', nextStep: 'wait' },
   avenue_changing: { status: 409, message: "This project's format is being changed.", nextStep: 'wait' },
+  file_uploading: { status: 409, message: 'A file is being attached to this project.', nextStep: 'wait' },
   build_not_ready: { status: 409, message: "This build isn't ready to download.", nextStep: 'try_later' },
   build_failed: { status: 409, message: "This build failed, so it can't be downloaded.", nextStep: 'ask_for_fix' },
   build_incomplete: { status: 409, message: 'This build is missing files it needs.', nextStep: 'send_again' },
@@ -163,6 +172,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   if (err instanceof TurnNotFound) return send(res, 'turn_not_found');
   if (err instanceof TurnActive) return send(res, 'turn_active', { turnId: err.turnId });
   if (err instanceof AvenueChanging) return send(res, 'avenue_changing');
+  if (err instanceof FileUploading) return send(res, 'file_uploading');
   if (err instanceof BuildNotReady) return send(res, 'build_not_ready');
   if (err instanceof BuildFailed) return send(res, 'build_failed');
   if (err instanceof BuildIncomplete) return send(res, 'build_incomplete', { missing: err.missing });

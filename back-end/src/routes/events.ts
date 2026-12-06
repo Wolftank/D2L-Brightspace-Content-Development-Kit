@@ -14,7 +14,7 @@ const KEEPALIVE_MS = 15_000;
  * Streams a project's events over Server-Sent Events, per docs/architecture.md's
  * "Event stream" section: replays everything after the client's last seen
  * `seq`, then attaches to the live feed, with no event lost or duplicated
- * across that handoff.
+ * across that handoff. The stream ends when the project is deleted.
  */
 export function eventsRouter(deps: Deps): Router {
   const router = Router();
@@ -56,7 +56,7 @@ export function eventsRouter(deps: Deps): Router {
         lastSeq = event.seq;
         write(event);
       }
-    });
+    }, () => res.end());
 
     // Registered immediately after subscribing, and on `res` rather than
     // `req` (whose 'close' fires once the request body is read, not only on

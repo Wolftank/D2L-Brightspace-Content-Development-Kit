@@ -1,9 +1,10 @@
 import type { Project as ApiProject, BuildableAvenue } from '@cdk/contract';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { TurnsRepo } from '../db/turns.js';
-import { AvenueChanging, NotFound, TurnActive } from '../errors.js';
+import { NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
+import type { ProjectClaims } from './claims.js';
 import { toApi } from './projects.js';
 import type { WorkspaceService } from './workspaces.js';
 
@@ -12,6 +13,7 @@ export interface AvenueServiceDeps {
   workspaces: Pick<WorkspaceService, 'startOutput'>;
   turns: Pick<TurnsRepo, 'findActive'>;
   events: Pick<EventService, 'append'>;
+  claims: Pick<ProjectClaims, 'claim'>;
 }
 
 /** Sets a project's avenue, when the agent picks it and when the instructor changes it. */
@@ -25,20 +27,15 @@ export interface AvenueService {
   set(projectId: string, avenue: BuildableAvenue): Promise<ApiProject>;
 
   /**
-   * `set` on `ownerId`'s project, between its turns. Throws `NotFound` for an
-   * unknown or another owner's project, `TurnActive` while the project has a
-   * `queued` or `running` turn, and `AvenueChanging` while an earlier call
-   * for the project is still at work.
+   * `set` on `ownerId`'s project, between its turns, holding the project's
+   * `changing_avenue` claim. Throws `NotFound` for an unknown or another
+   * owner's project, `TurnActive` while the project has a `queued` or
+   * `running` turn, and the refusal of other work holding the project.
    */
   setForOwner(ownerId: string, projectId: string, avenue: BuildableAvenue): Promise<ApiProject>;
-
-  /** Whether a `setForOwner` call for the project is still at work. No turn may start until it ends. */
-  changing(projectId: string): boolean;
 }
 
 export function createAvenueService(deps: AvenueServiceDeps): AvenueService {
-  const changing = new Set<string>();
-
   async function set(projectId: string, avenue: BuildableAvenue): Promise<ApiProject> {
     const project = deps.projects.getById(projectId);
     if (!project) throw new NotFound();
@@ -59,16 +56,12 @@ export function createAvenueService(deps: AvenueServiceDeps): AvenueService {
       if (!deps.projects.get(ownerId, projectId)) throw new NotFound();
       const active = deps.turns.findActive(projectId);
       if (active) throw new TurnActive(active.id);
-      if (changing.has(projectId)) throw new AvenueChanging();
-      // Claimed in the same step as the checks, so a message arriving while `set` waits on the disk is refused.
-      changing.add(projectId);
+      const release = deps.claims.claim(projectId, 'changing_avenue');
       try {
         return await set(projectId, avenue);
       } finally {
-        changing.delete(projectId);
+        release();
       }
     },
-
-    changing: (projectId) => changing.has(projectId),
   };
 }

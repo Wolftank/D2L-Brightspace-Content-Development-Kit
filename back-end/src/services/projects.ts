@@ -4,9 +4,12 @@ import type { BuildsRepo } from '../db/builds.js';
 import type { ProjectsRepo } from '../db/projects.js';
 import type { Build, Project } from '../db/schema.js';
 import type { TurnsRepo } from '../db/turns.js';
-import { NotFound } from '../errors.js';
+import type { Logger } from 'pino';
+import { NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
+import type { SessionService } from '../pipeline/sessions.js';
+import type { ProjectClaims } from './claims.js';
 import type { WorkspaceService } from './workspaces.js';
 
 export interface CreateProjectInput {
@@ -16,18 +19,21 @@ export interface CreateProjectInput {
 }
 
 export interface ProjectServiceDeps {
-  projects: Pick<ProjectsRepo, 'create' | 'get' | 'listByOwner' | 'setTitle'>;
+  projects: Pick<ProjectsRepo, 'create' | 'get' | 'listByOwner' | 'setTitle' | 'delete'>;
   workspaces: Pick<WorkspaceService, 'create' | 'remove'>;
   builds: Pick<BuildsRepo, 'listByProject' | 'latest'>;
   turns: Pick<TurnsRepo, 'findActive'>;
-  events: Pick<EventService, 'append'>;
+  events: Pick<EventService, 'append' | 'end'>;
+  sessions: Pick<SessionService, 'close'>;
+  claims: Pick<ProjectClaims, 'claim'>;
 }
 
 export interface ProjectService {
   /**
    * Provisions the project's workspace, then stores the project, so a stored
-   * project always has a complete workspace. On failure the workspace is
-   * removed and the error rethrown.
+   * project always has a complete workspace. Holds the new project's
+   * `creating` claim throughout. On failure the workspace is removed and the
+   * error rethrown.
    */
   create(ownerId: string, input: CreateProjectInput): Promise<ApiProject>;
   /** The project with its build summaries (oldest first) and active turn, if it is `ownerId`'s; otherwise throws `NotFound`. */
@@ -41,12 +47,23 @@ export interface ProjectService {
    * unknown or another owner's project.
    */
   rename(ownerId: string, id: string, title: string): ApiProject;
+  /**
+   * Deletes `ownerId`'s project, holding its `deleting` claim throughout:
+   * closes its open session, deletes its rows, ends its event stream, and
+   * removes its folder. A session that fails to close and a folder that fails
+   * to be removed are logged and leave the delete complete. Throws `NotFound`
+   * for an unknown or another owner's project, `TurnActive` while the project
+   * has a `queued` or `running` turn, and the refusal of other work holding
+   * the project. `logger` records the deletion with the request's ID.
+   */
+  delete(ownerId: string, id: string, logger: Logger): Promise<void>;
 }
 
 export function createProjectService(deps: ProjectServiceDeps): ProjectService {
   return {
     async create(ownerId, { title, avenue }) {
       const id = randomUUID();
+      const release = deps.claims.claim(id, 'creating');
       try {
         await deps.workspaces.create(id, avenue ?? null);
         return toApi(deps.projects.create({ id, ownerId, title, avenue }));
@@ -55,6 +72,8 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
           log.error({ projectId: id, err: removeErr }, 'Failed to remove the workspace after project setup failed');
         });
         throw err;
+      } finally {
+        release();
       }
     },
 
@@ -85,6 +104,26 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
       log.info({ projectId: id }, 'Project renamed');
       deps.events.append({ projectId: id, kind: 'project.updated', payload: { project: toApi(updated) } });
       return toApi(updated);
+    },
+
+    async delete(ownerId, id, logger) {
+      if (!deps.projects.get(ownerId, id)) throw new NotFound();
+      const active = deps.turns.findActive(id);
+      if (active) throw new TurnActive(active.id);
+      const release = deps.claims.claim(id, 'deleting');
+      try {
+        await deps.sessions.close(id).catch((err: unknown) => {
+          logger.warn({ projectId: id, err }, "The deleted project's session could not be closed");
+        });
+        deps.projects.delete(id);
+        deps.events.end(id);
+        logger.info({ projectId: id }, 'Project deleted');
+        await deps.workspaces.remove(id).catch((err: unknown) => {
+          logger.warn({ projectId: id, err }, "The deleted project's folder could not be removed");
+        });
+      } finally {
+        release();
+      }
     },
   };
 }

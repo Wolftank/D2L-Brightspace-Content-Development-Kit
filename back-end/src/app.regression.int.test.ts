@@ -15,7 +15,7 @@ import { testDb } from './db/test-db.js';
 import { createTurnsRepo } from './db/turns.js';
 import { createUsersRepo } from './db/users.js';
 import type { Deps } from './deps.js';
-import { fakeDeps, idleRunner } from './test/deps.js';
+import { fakeDeps, idleRunner, noSessions } from './test/deps.js';
 import { NotFound } from './errors.js';
 import { createEventService } from './pipeline/events.js';
 import { createBuildService } from './services/builds.js';
@@ -24,6 +24,7 @@ import { createProjectService } from './services/projects.js';
 import { createTurnService } from './services/turns.js';
 import { createWorkspaceService, type WorkspaceService } from './services/workspaces.js';
 import { captureLog, type LogRecord } from './test/log.js';
+import { createProjectClaims } from './services/claims.js';
 
 /**
  * R3 (#63): the app, identity, and the error envelope, rerun through the real
@@ -93,10 +94,11 @@ describe('R3 regression: app, identity, error envelope', () => {
     const turnsRepo = createTurnsRepo(db);
     workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
+    const claims = createProjectClaims();
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events }),
-      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner: idleRunner }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions: noSessions, claims }),
+      turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: createFilesRepo(db), runner: idleRunner, claims }),
       builds: createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events }),
       events,
       messages: createMessageService({ projects: projectsRepo, messages: createMessagesRepo(db) }),

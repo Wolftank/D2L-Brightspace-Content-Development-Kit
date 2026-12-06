@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreateProjectInput as CreateProjectRow } from '../db/projects.js';
 import type { Build, Project, Turn } from '../db/schema.js';
-import { NotFound } from '../errors.js';
+import { AvenueChanging, NotFound, TurnActive } from '../errors.js';
+import { log } from '../log.js';
+import { createProjectClaims } from './claims.js';
 import { createProjectService, type ProjectServiceDeps } from './projects.js';
 import { captureLog } from '../test/log.js';
 
@@ -28,16 +30,33 @@ function setup() {
         rows.set(id, renamed);
         return renamed;
       }),
+      delete: vi.fn((id: string) => {
+        steps.push('rows deleted');
+        rows.delete(id);
+      }),
     },
     workspaces: {
       create: vi.fn(async (projectId: string) => {
         steps.push(`workspace ${projectId}`);
       }),
-      remove: vi.fn(async () => {}),
+      remove: vi.fn(async (projectId: string) => {
+        steps.push(`folder removed ${projectId}`);
+      }),
     },
     builds: { listByProject: vi.fn((): Build[] => []), latest: vi.fn((_projectId: string): Build | undefined => undefined) },
     turns: { findActive: vi.fn((): Turn | undefined => undefined) },
-    events: { append: vi.fn() },
+    events: {
+      append: vi.fn(),
+      end: vi.fn((projectId: string) => {
+        steps.push(`events ended ${projectId}`);
+      }),
+    },
+    sessions: {
+      close: vi.fn(async (projectId: string) => {
+        steps.push(`session closed ${projectId}`);
+      }),
+    },
+    claims: createProjectClaims(),
   } satisfies ProjectServiceDeps;
   return { deps, service: createProjectService(deps), steps };
 }
@@ -86,6 +105,19 @@ describe('project service', () => {
 
       await expect(service.create('owner-1', { title: 'T', avenue: 'scorm' })).rejects.toThrow('ENOSPC');
       expect(logRecords).toContainEqual(expect.objectContaining({ level: 50, err: expect.objectContaining({ message: 'EBUSY' }) }));
+    });
+
+    it('holds the new project until it is stored, so nothing else claims it meanwhile', async () => {
+      const { deps, service } = setup();
+      let claimedDuringCreate = false;
+      deps.workspaces.create.mockImplementation(async (projectId: string) => {
+        claimedDuringCreate = deps.claims.held(projectId);
+      });
+
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+
+      expect(claimedDuringCreate).toBe(true);
+      expect(deps.claims.held(project.id)).toBe(false);
     });
   });
 
@@ -181,4 +213,106 @@ describe('project service', () => {
       expect(deps.events.append).not.toHaveBeenCalled();
     });
   });
+
+  describe('delete', () => {
+    it('closes the session, deletes the rows, ends the event stream, then removes the folder', async () => {
+      const { service, steps } = setup();
+      const project = await service.create('owner-1', { title: 'Week 3 quiz', avenue: 'scorm' });
+      steps.length = 0;
+
+      await service.delete('owner-1', project.id, log);
+
+      expect(steps).toEqual([`session closed ${project.id}`, 'rows deleted', `events ended ${project.id}`, `folder removed ${project.id}`]);
+      expect(service.list('owner-1').items).toEqual([]);
+    });
+
+    it('logs the deletion with the project id and never the title', async () => {
+      const { service } = setup();
+      const project = await service.create('owner-1', { title: 'Week 3 quiz', avenue: 'scorm' });
+      const logRecords = captureLog();
+
+      await service.delete('owner-1', project.id, log);
+
+      expect(logRecords).toContainEqual(expect.objectContaining({ level: 30, msg: 'Project deleted', projectId: project.id }));
+      expect(JSON.stringify(logRecords)).not.toContain('Week 3 quiz');
+    });
+
+    it("throws NotFound for another owner's project and for an unknown id, and deletes nothing", async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+
+      await expect(service.delete('owner-2', project.id, log)).rejects.toThrow(NotFound);
+      await expect(service.delete('owner-1', 'missing', log)).rejects.toThrow(NotFound);
+      expect(deps.projects.delete).not.toHaveBeenCalled();
+    });
+
+    it('throws TurnActive while the project has a queued or running turn, and deletes nothing', async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      deps.turns.findActive.mockReturnValue({ id: 'turn-1', status: 'running' } as Turn);
+
+      await expect(service.delete('owner-1', project.id, log)).rejects.toThrow(TurnActive);
+      expect(deps.sessions.close).not.toHaveBeenCalled();
+      expect(deps.projects.delete).not.toHaveBeenCalled();
+    });
+
+    it('is refused with the refusal of other work holding the project', async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      const release = deps.claims.claim(project.id, 'changing_avenue');
+
+      await expect(service.delete('owner-1', project.id, log)).rejects.toThrow(AvenueChanging);
+      expect(deps.projects.delete).not.toHaveBeenCalled();
+      release();
+      await service.delete('owner-1', project.id, log);
+      expect(deps.projects.delete).toHaveBeenCalledOnce();
+    });
+
+    it('holds the project until the folder is removed, so work arriving meanwhile is refused', async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      let finishClose!: () => void;
+      deps.sessions.close.mockReturnValue(new Promise<void>((resolve) => (finishClose = resolve)));
+
+      const deleting = service.delete('owner-1', project.id, log);
+
+      expect(() => deps.claims.refuseExclusive(project.id)).toThrow(NotFound);
+      expect(() => deps.claims.claim(project.id, 'uploading')).toThrow(NotFound);
+      await expect(service.delete('owner-1', project.id, log)).rejects.toThrow(NotFound);
+      finishClose();
+      await deleting;
+      expect(deps.claims.held(project.id)).toBe(false);
+    });
+
+    it('logs a session that fails to close and still deletes the project', async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      deps.sessions.close.mockRejectedValue(new Error('process did not exit'));
+      const logRecords = captureLog();
+
+      await service.delete('owner-1', project.id, log);
+
+      expect(deps.projects.delete).toHaveBeenCalledWith(project.id);
+      expect(deps.workspaces.remove).toHaveBeenCalledWith(project.id);
+      expect(logRecords).toContainEqual(
+        expect.objectContaining({ level: 40, projectId: project.id, err: expect.objectContaining({ message: 'process did not exit' }) }),
+      );
+    });
+
+    it('logs a folder that fails to be removed, with the rows already deleted', async () => {
+      const { deps, service } = setup();
+      const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
+      deps.workspaces.remove.mockRejectedValue(new Error('EBUSY'));
+      const logRecords = captureLog();
+
+      await service.delete('owner-1', project.id, log);
+
+      expect(deps.projects.delete).toHaveBeenCalledWith(project.id);
+      expect(logRecords).toContainEqual(
+        expect.objectContaining({ level: 40, projectId: project.id, err: expect.objectContaining({ message: 'EBUSY' }) }),
+      );
+      expect(deps.claims.held(project.id)).toBe(false);
+    });
+  });
+
 });

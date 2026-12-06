@@ -28,6 +28,7 @@ import { createSessionService, type SessionService } from './sessions.js';
 import { createSuggestionStore } from './suggestions.js';
 import { captureLog } from '../test/log.js';
 import type { AgentSettings, Build as ApiBuild } from '@cdk/contract';
+import { createProjectClaims } from '../services/claims.js';
 
 /** A driver whose agent writes the request into out/notes.txt and replies "Done." */
 function writingDriver(): Pick<AgentDriver, 'open'> {
@@ -237,7 +238,7 @@ describe('runner, end to end', () => {
   /** Runs turns with `driver`'s agent, capped by `turnLimits`. */
   function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits): void {
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims: createProjectClaims() });
     const suggestions = createSuggestionStore();
     sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds, suggestions }, id) });
     runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits });

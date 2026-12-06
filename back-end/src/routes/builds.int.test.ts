@@ -18,11 +18,12 @@ import { testDb } from '../db/test-db.js';
 import { createTurnsRepo } from '../db/turns.js';
 import { createUsersRepo } from '../db/users.js';
 import type { Deps } from '../deps.js';
-import { fakeDeps } from '../test/deps.js';
+import { fakeDeps, noSessions } from '../test/deps.js';
 import { createEventService } from '../pipeline/events.js';
 import { createBuildService, type BuildService } from '../services/builds.js';
 import { createProjectService } from '../services/projects.js';
 import { createWorkspaceService, type WorkspaceService } from '../services/workspaces.js';
+import { createProjectClaims } from '../services/claims.js';
 
 describe('build routes', () => {
   let dataDir: string;
@@ -48,7 +49,7 @@ describe('build routes', () => {
     builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
     deps = fakeDeps({
       users: createUsersRepo(db),
-      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db), events }),
+      projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: createTurnsRepo(db), events, sessions: noSessions, claims: createProjectClaims() }),
       builds,
       events,
     });
