@@ -72,6 +72,7 @@ function buildBackEnd(cfg: Config): BackEnd {
     projects: projectsRepo,
     settings,
     turnLimits: cfg.turnLimits,
+    maxTurnMinutes: cfg.maxTurnMinutes,
   });
 
   const deps: Deps = {
