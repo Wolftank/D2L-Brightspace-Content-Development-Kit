@@ -1,7 +1,13 @@
 import type { Failure } from './api/failure';
 
-export function ErrorNotice({ failure, disabled, onSendAgain, onEdit, onNewProject, onAskForFix, onSignIn }: {
+/**
+ * A failure's message and the button for its next step. `announce` makes the
+ * message an alert. Pass false where the build progress log already
+ * announces the same message.
+ */
+export function ErrorNotice({ failure, announce = true, disabled, onSendAgain, onEdit, onNewProject, onAskForFix, onSignIn }: {
   failure: Failure;
+  announce?: boolean;
   disabled?: boolean;
   onSendAgain?: () => void;
   onEdit?: () => void;
@@ -10,7 +16,7 @@ export function ErrorNotice({ failure, disabled, onSendAgain, onEdit, onNewProje
   onSignIn?: () => void;
 }) {
   return <div className="error-notice">
-    <p className="error" role="alert">{failure.message}</p>
+    <p className="error" role={announce ? 'alert' : undefined}>{failure.message}</p>
     {failure.nextStep === 'send_again' && onSendAgain && <button type="button" disabled={disabled} onClick={onSendAgain}>Send again</button>}
     {failure.nextStep === 'smaller_request' && onEdit && <button type="button" disabled={disabled} onClick={onEdit}>Try a smaller request</button>}
     {failure.nextStep === 'ask_for_fix' && onAskForFix && <button type="button" disabled={disabled} onClick={onAskForFix}>Ask for a fix</button>}

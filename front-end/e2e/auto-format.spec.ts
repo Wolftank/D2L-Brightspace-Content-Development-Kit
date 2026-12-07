@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 
 test('CDK picks a content topic and updates the open project', async ({ page }) => {
   await page.goto('/?new=1');
@@ -8,7 +8,7 @@ test('CDK picks a content topic and updates the open project', async ({ page }) 
   await expect(auto).toBeChecked();
   await expect(auto).toHaveAccessibleDescription('CDK picks the format from your request.');
   await expect(formats.getByRole('radio')).toHaveCount(3);
-  expect((await new AxeBuilder({ page }).include('.format-options').analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'format options');
 
   await page.getByLabel('Project title').fill('Cell division activity');
   await page.getByLabel('What should students learn or do?').fill('Create a cell division lesson with separate student and instructor views.');

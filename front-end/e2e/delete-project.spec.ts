@@ -75,7 +75,7 @@ test('says to stop a running request first and deletes nothing, then deletes onc
 
   await page.goto(projectUrl);
   await page.getByRole('button', { name: 'Stop request' }).click();
-  await expect(page.getByText('Request stopped. You can send a follow-up.')).toBeVisible();
+  await expect(page.getByLabel('Conversation history').getByText('Request stopped.', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'My projects', exact: true }).click();
   await row(page, title).getByRole('button', { name: 'Delete' }).click();
   await dialog.getByRole('button', { name: 'Delete project' }).click();

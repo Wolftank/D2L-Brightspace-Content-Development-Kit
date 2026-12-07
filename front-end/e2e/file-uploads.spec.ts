@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('picks and drops files, refuses an unsupported file, and restores sent labels after reload', async ({ page }) => {
   await page.goto('/?new=1');
@@ -27,7 +27,7 @@ test('picks and drops files, refuses an unsupported file, and restores sent labe
   await page.locator('main').dispatchEvent('drop', { dataTransfer: dropData });
   await expect(page.getByText('Drop files to attach')).toHaveCount(0);
   await expect(page).toHaveURL(/\?new=1$/);
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'attachments');
   await page.getByLabel('What should students learn or do?').fill('Use both references.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const history = page.getByLabel('Conversation history');
@@ -48,5 +48,6 @@ test('keeps the message and attachment when the server refuses the uploaded cont
   await expect(page.getByRole('alert').filter({ hasText: 'Could not upload invalid.pdf' })).toContainText('Your message was not sent.');
   await expect(page.getByLabel('Describe a change')).toHaveValue('Keep this text.');
   await expect(page.getByRole('button', { name: 'Remove invalid.pdf' })).toBeEnabled();
+  await expectAccessible(page, 'upload refused');
   await expect(page.getByLabel('Conversation history')).toBeHidden();
 });

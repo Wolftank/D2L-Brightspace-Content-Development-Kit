@@ -5,6 +5,7 @@ import { ProjectWorkspace } from '../ProjectWorkspace';
 import { AppHeader } from './AppHeader';
 import { DeleteProject } from './DeleteProject';
 import { ProjectTitle } from './ProjectTitle';
+import { usePageTitle } from '../usePageTitle';
 import './projects.css';
 
 const FORMATS: Record<Avenue, string> = { scorm: 'SCORM', topic: 'Content topic', widget: 'Widget', external: 'External activity' };
@@ -23,6 +24,7 @@ export function ProjectList() {
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [attempt]);
+  usePageTitle('My projects');
 
   // A layout effect, so focus reaches the heading in the same commit that removes the deleted project's row.
   useLayoutEffect(() => {
@@ -44,7 +46,7 @@ export function ProjectList() {
   }
 
   if (items?.length === 0 && !deletedAny) return <ProjectWorkspace />;
-  return <main className="app-shell"><AppHeader />
+  return <div className="app-shell"><AppHeader /><main>
     <section className="intro projects-intro" aria-labelledby="page-title">
       <div><p className="workspace-eyebrow">Course material workspace</p><h1 ref={heading} id="page-title" tabIndex={-1}>My projects</h1></div>
       <a className="new-project" href="/?new=1">New project</a>
@@ -64,5 +66,5 @@ export function ProjectList() {
           <DeleteProject title={project.title} titleId={'project-title-' + project.id} onDelete={() => remove(project.id)} />
         </li>)}</ul>}
     </section>
-  </main>;
+  </main></div>;
 }

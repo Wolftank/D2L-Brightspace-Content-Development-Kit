@@ -87,6 +87,7 @@ describe('renaming from the list', () => {
     const link = await within(rows[0]!).findByRole('link', { name: 'Mitosis review' });
     expect(link).toHaveAttribute('href', '/?project=p1');
     expect(within(rows[0]!).getByRole('button', { name: 'Rename project' })).toHaveFocus();
+    expect(within(rows[0]!).getByText('Title saved.')).toHaveAttribute('role', 'status');
     expect(rows[1]).toHaveTextContent('Older project');
     expect(fetch).toHaveBeenCalledWith('/api/projects/p1', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ title: 'Mitosis review' }) }));
   });

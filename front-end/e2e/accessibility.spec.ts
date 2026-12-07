@@ -1,96 +1,247 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { expectAccessible, expectReflow } from './axe';
 
-/** Q9 (#54): WCAG A and AA baseline for the configurator page (NFR-08). */
+/**
+ * F25 (#214): WCAG 2.2 A and AA for the states no feature spec reaches, the
+ * reflow and text spacing checks, reduced motion, and focus in and out of the
+ * preview. Feature specs scan the states their own flows reach.
+ */
 
 /** A stub turn takes about seven seconds from submit to `turn.completed`. */
 const TURN_TIMEOUT = 15_000;
 
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+test.describe.configure({ mode: 'parallel' });
 
-/** These impacts fail the spec. Moderate and minor violations are logged and attached to the report. */
-const BLOCKING_IMPACTS = new Set(['serious', 'critical']);
+test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+});
 
-/**
- * Rules turned off until their bug is fixed. Every entry needs a comment linking its issue.
- * Remove the entry when that issue closes. Example:
- *   'color-contrast', // https://github.com/Wolftank/D2L-Brightspace-Content-Development-Kit/issues/NNN (this isnt real just an example)
- */
-const EXCLUDED_RULES: string[] = [];
-
-type Violation = Awaited<ReturnType<AxeBuilder['analyze']>>['violations'][number];
-
-function summarize(violation: Violation): string {
-  const targets = violation.nodes.map((node) => node.target.join(' ')).join(', ');
-  return `${violation.impact ?? 'unknown'} ${violation.id}: ${violation.help} [${targets}] ${violation.helpUrl}`;
-}
-
-async function scan(page: Page, testInfo: TestInfo, state: string) {
-  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).disableRules(EXCLUDED_RULES).analyze();
-  const blocking = results.violations.filter((violation) => BLOCKING_IMPACTS.has(violation.impact ?? ''));
-  const logged = results.violations.filter((violation) => !blocking.includes(violation));
-  const summary = `${blocking.length} serious/critical, ${logged.length} moderate/minor, ${results.incomplete.length} need manual review, ${results.passes.length} rules passed`;
-
-  testInfo.annotations.push({ type: `axe: ${state}`, description: summary });
-  await testInfo.attach(`axe-${state.toLowerCase().replace(/\s+/g, '-')}.json`, {
-    body: JSON.stringify({ violations: results.violations, incomplete: results.incomplete }, null, 2),
-    contentType: 'application/json',
-  });
-  console.log(`[axe] ${state} (${testInfo.project.name}): ${summary}`);
-  for (const violation of logged) console.log(`[axe] ${state}: ${summarize(violation)}`);
-
-  expect(blocking.map(summarize), `serious or critical WCAG violations in the ${state} state`).toEqual([]);
+async function fillRequest(page: Page, request: string) {
+  await page.goto('/?new=1');
+  await page.getByLabel('Project title').fill('Accessibility check');
+  await page.getByLabel('What should students learn or do?').fill(request);
 }
 
 async function startRequest(page: Page, request: string) {
-  await page.goto('/?new=1');
-  await page.getByLabel('Project title').fill('Accessibility baseline');
-  await page.getByLabel('What should students learn or do?').fill(request);
+  await fillRequest(page, request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-test.describe('accessibility baseline', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-  });
+/** Sends a request and waits until its build is ready and previewed. */
+async function readyBuild(page: Page) {
+  await startRequest(page, 'Create a practice quiz.');
+  await expect(page.getByRole('article', { name: 'Ready to download' })).toBeVisible({ timeout: TURN_TIMEOUT });
+  await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
+  await expect(page.getByRole('region', { name: /^Preview · Version/ }).getByRole('status')).toHaveText('Preview ready.', { timeout: TURN_TIMEOUT });
+}
 
-  test('empty form', async ({ page }, testInfo) => {
+/** Answers the project list with two saved projects, and a rename with `renameStatus`. */
+async function routeProjects(page: Page, renameStatus = 200) {
+  const project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', targetCourse: null, sessionId: null, createdAt: 1, updatedAt: 1793500000000 };
+  await page.route('**/api/projects', (route) => route.fulfill({ json: { items: [
+    { project, latestBuild: { id: 'b1', version: 2, status: 'ready', createdAt: 2 } },
+    { project: { ...project, id: 'p2', title: 'Earlier activity', avenue: null, updatedAt: 1793400000000 }, latestBuild: null },
+  ] } }));
+  await page.route('**/api/projects/p1', (route) => route.request().method() === 'PATCH'
+    ? route.fulfill({ status: renameStatus, json: renameStatus === 200 ? { project: { ...project, title: 'Mitosis review' } } : { error: { code: 'unavailable', message: 'Service unavailable.' } } })
+    : route.fallback());
+}
+
+test.describe('new project page', () => {
+  test('empty form', async ({ page }) => {
     await page.goto('/?new=1');
     await expect(page.getByRole('heading', { name: 'Create an activity' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-    await scan(page, testInfo, 'empty form');
+    await expect(page).toHaveTitle('Create an activity · D2L Content Development Kit');
+    await expectAccessible(page, 'empty form');
+    await expectReflow(page, 'empty form');
   });
 
-  test('turn running', async ({ page }, testInfo) => {
-    // [long-step] holds the turn for about 20 seconds, so the scan sees the running state
+  test('a request without a title', async ({ page }) => {
+    await page.goto('/?new=1');
+    await page.getByLabel('What should students learn or do?').fill('Create a practice quiz.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByRole('alert')).toHaveText('Enter a project title and a request before building.');
+    await expectAccessible(page, 'missing title');
+  });
+
+  test('a request the service refuses', async ({ page }) => {
+    await page.route('**/api/projects/*/messages', (route) => route.request().method() === 'POST'
+      ? route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Service unavailable.' } } })
+      : route.fallback());
+    await startRequest(page, 'Create a practice quiz.');
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expectAccessible(page, 'send refused');
+  });
+});
+
+test.describe('a running request', () => {
+  test('progress and the working indicator', async ({ page }) => {
+    // [long-step] holds the turn for about 20 seconds, so the scans see the running state
     await startRequest(page, '[long-step] Create a practice quiz.');
     const progress = page.getByRole('region', { name: 'Build' }).getByLabel('Request progress');
     await expect(progress).toContainText('Building from the SCORM starter');
     await expect(page.getByRole('log', { name: 'Build progress' })).toBeVisible();
-    await scan(page, testInfo, 'turn running');
-    // Confirms the turn was still running when the scan finished
+    await expectAccessible(page, 'turn running');
+    await expectReflow(page, 'turn running');
     await expect(progress).toBeVisible();
   });
 
-  test('build ready', async ({ page }, testInfo) => {
-    await startRequest(page, 'Create a practice quiz.');
-    const panel = page.getByRole('region', { name: 'Build' });
-    await expect(panel.getByRole('heading', { name: 'Ready to download' })).toBeVisible({ timeout: TURN_TIMEOUT });
-    await expect(panel.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
-    await expect(page.getByRole('region', { name: 'Preview · Version 1' }).getByRole('status')).toHaveText('Preview ready.', { timeout: TURN_TIMEOUT });
-    await scan(page, testInfo, 'build ready');
+  test('a stop the service refuses', async ({ page }) => {
+    await page.route('**/api/turns/*/cancel', (route) => route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Service unavailable.' } } }));
+    await startRequest(page, '[long-step] Create a practice quiz.');
+    await page.getByRole('button', { name: 'Stop request' }).click();
+    await expect(page.getByRole('alert')).toContainText('Unable to stop the request.');
+    await expectAccessible(page, 'stop refused');
   });
 
-  test('QA failed', async ({ page }, testInfo) => {
+  test('reconnecting', async ({ page }) => {
+    await startRequest(page, '[drop] Create a practice quiz.');
+    await expect(page.locator('.connection-notice').getByRole('status')).toHaveText('Reconnecting to your request…');
+    await expectAccessible(page, 'reconnecting');
+  });
+
+  test('the working indicator does not move when Windows reduces motion', async ({ page }) => {
+    await startRequest(page, '[long-step] Create a practice quiz.');
+    await expect(page.locator('.working-dot')).toBeVisible();
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
+
+  test('the working indicator pulses when motion is allowed', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await startRequest(page, '[long-step] Create a practice quiz.');
+    await expect(page.locator('.working-dot')).toBeVisible();
+    expect(await page.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
+  });
+});
+
+test.describe('build panel', () => {
+  test('build ready', async ({ page }) => {
+    await readyBuild(page);
+    await expect(page).toHaveTitle('Accessibility check · D2L Content Development Kit');
+    await expectAccessible(page, 'build ready');
+    await expectReflow(page, 'build ready');
+
+    await page.getByRole('button', { name: 'Add to D2L instructions' }).click();
+    await expect(page.getByRole('dialog', { name: 'Add to D2L' })).toBeVisible();
+    await expectReflow(page, 'Add to D2L guide');
+  });
+
+  test('QA failed', async ({ page }) => {
     await startRequest(page, '[qa-fail] Create a practice quiz.');
     const card = page.getByRole('article', { name: 'QA needs attention' });
     await expect(card).toBeVisible({ timeout: TURN_TIMEOUT });
     await expect(card.getByRole('listitem')).toHaveCount(2);
     await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
-    await scan(page, testInfo, 'QA failed');
+    await expectAccessible(page, 'QA failed');
 
     await card.getByText('Details', { exact: true }).first().click();
     await expect(card.locator('details').first()).toHaveAttribute('open');
-    await scan(page, testInfo, 'QA failed with details open');
+    await expectAccessible(page, 'QA failed with details open');
+    await expectReflow(page, 'QA failed with details open');
+  });
+
+  test('a preview that could not open', async ({ page }) => {
+    await readyBuild(page);
+    await page.route('**:3002/api/builds/*/preview/index.html', (route) => route.fulfill({ status: 404 }));
+    await page.getByRole('button', { name: 'Restart preview' }).click();
+    await expect(page.getByRole('alert')).toContainText('saved build is unavailable');
+    await expectAccessible(page, 'preview unavailable');
+  });
+
+  test('focus moves into the preview and back out by keyboard', async ({ page, browserName }) => {
+    await readyBuild(page);
+    const restart = page.getByRole('button', { name: 'Restart preview' });
+    const inPreview = () => page.evaluate(() => document.activeElement?.tagName === 'IFRAME');
+    await restart.focus();
+    await page.keyboard.press('Tab');
+    await expect.poll(inPreview).toBe(true);
+
+    for (let presses = 0; presses < 50 && await inPreview(); presses++) await page.keyboard.press('Shift+Tab');
+    await expect(restart).toBeFocused();
+
+    // The preview is the last thing on the page, and past the end of the page headless Firefox
+    // returns Tab to the start of the activity instead of the start of the page, so Tab out of
+    // the preview is checked in Chromium, the engine the app runs on
+    if (browserName !== 'chromium') return;
+    await page.keyboard.press('Tab');
+    await expect.poll(inPreview).toBe(true);
+    for (let presses = 0; presses < 50 && await inPreview(); presses++) await page.keyboard.press('Tab');
+    expect(await inPreview(), 'Tab leaves the preview').toBe(false);
+  });
+
+  test('a format change the service refuses', async ({ page }) => {
+    await readyBuild(page);
+    await page.route('**/api/projects/*', (route) => route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Service unavailable.' } } })
+      : route.fallback());
+    const format = page.getByLabel('Format', { exact: true });
+    await expect(format).toHaveValue('scorm');
+    await format.selectOption('topic');
+    await page.getByRole('group', { name: 'Change format' }).getByRole('button', { name: 'Change format' }).click();
+    await expect(page.getByRole('alert')).toContainText('Unable to change the format.');
+    await expectAccessible(page, 'format change refused');
+  });
+});
+
+test.describe('My projects', () => {
+  test('the list', async ({ page }) => {
+    await routeProjects(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1, name: 'My projects' })).toBeVisible();
+    await expect(page).toHaveTitle('My projects · D2L Content Development Kit');
+    await expectReflow(page, 'project list');
+  });
+
+  test('renaming from the list', async ({ page }) => {
+    await routeProjects(page);
+    await page.goto('/');
+    const row = page.getByRole('region', { name: 'Saved projects' }).getByRole('listitem').first();
+    await row.getByRole('button', { name: 'Rename project' }).click();
+    await expect(row.getByRole('textbox', { name: 'Project title' })).toBeFocused();
+    await expectAccessible(page, 'renaming from the list');
+    await expectReflow(page, 'renaming from the list');
+
+    await row.getByRole('textbox', { name: 'Project title' }).fill(' ');
+    await page.keyboard.press('Enter');
+    await expect(row.getByRole('alert')).toHaveText('Enter a title for the project.');
+    await expectAccessible(page, 'blank title');
+  });
+
+  test('a rename the service refuses', async ({ page }) => {
+    await routeProjects(page, 503);
+    await page.goto('/');
+    const row = page.getByRole('region', { name: 'Saved projects' }).getByRole('listitem').first();
+    await row.getByRole('button', { name: 'Rename project' }).click();
+    await row.getByRole('textbox', { name: 'Project title' }).fill('Mitosis review');
+    await page.keyboard.press('Enter');
+    await expect(row.getByRole('alert')).toContainText('Unable to rename the project.');
+    await expectAccessible(page, 'rename refused');
+  });
+
+  test('a list that could not load', async ({ page }) => {
+    await page.route('**/api/projects', (route) => route.abort());
+    await page.goto('/');
+    await expect(page.getByRole('alert')).toContainText('Unable to load your projects');
+    await expectAccessible(page, 'project list failed');
+  });
+});
+
+test.describe('opening a project', () => {
+  test('a project that could not open', async ({ page }) => {
+    await page.route('**/api/projects/missing', (route) => route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Service unavailable.' } } }));
+    await page.goto('/?project=missing');
+    await expect(page.getByRole('alert')).toContainText('Unable to open this project.');
+    await expect(page).toHaveTitle('Open project · D2L Content Development Kit');
+    await expectAccessible(page, 'project failed to open');
+  });
+
+  test('a conversation that could not load', async ({ page }) => {
+    const { project } = await (await page.request.post('/api/projects', { data: { title: 'Accessibility check' } })).json();
+    await page.route('**/api/projects/*/messages*', (route) => route.request().method() === 'GET'
+      ? route.fulfill({ status: 503, json: { error: { code: 'unavailable', message: 'Service unavailable.' } } })
+      : route.fallback());
+    await page.goto('/?project=' + encodeURIComponent(project.id));
+    await expect(page.getByRole('alert')).toHaveText('Unable to load the conversation.');
+    await expectAccessible(page, 'conversation failed to load');
   });
 });
