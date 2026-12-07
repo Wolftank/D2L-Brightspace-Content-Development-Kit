@@ -289,6 +289,19 @@ describe('build routes', () => {
       expect(buildsRepo.listByProject('mine')).toHaveLength(3);
     });
 
+    it("returns 404 for another owner's build, even when it is ready, and restores nothing", async () => {
+      const others = await builds.create('not-mine');
+      const draft = join(workspaces.pathFor('not-mine'), 'out', 'draft.txt');
+      await fs.writeFile(draft, 'not built');
+
+      const res = await request(createApp(deps)).post(`/api/builds/${others.id}/restore`);
+
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('build_not_found');
+      expect(await fs.readFile(draft, 'utf8')).toBe('not built');
+      expect(buildsRepo.listByProject('not-mine')).toHaveLength(1);
+    });
+
     it('refuses a message and a second restore while a restore is at work, and takes the message once it ends', async () => {
       const first = await builds.create('mine');
       await fs.writeFile(outFile('draft.txt'), 'not built');
