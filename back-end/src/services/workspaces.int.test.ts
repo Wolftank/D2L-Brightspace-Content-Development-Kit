@@ -12,18 +12,26 @@ import {
 
 
 type CpFn = typeof import('node:fs/promises').cp;
+type RenameFn = typeof import('node:fs/promises').rename;
 
 // `node:fs/promises`'s namespace can't be spied on directly in ESM ("Cannot
-// redefine property"), so the mock factory below routes `cp` through this
-// swappable box, which tests point at a fake implementation and restore
-// afterwards.
+// redefine property"), so the mock factory below routes `cp` and `rename`
+// through these swappable boxes, which tests point at a fake implementation
+// and restore afterwards.
 const cpControl = vi.hoisted(() => ({ impl: undefined as unknown as CpFn, original: undefined as unknown as CpFn }));
+const renameControl = vi.hoisted(() => ({ impl: undefined as unknown as RenameFn, original: undefined as unknown as RenameFn }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   cpControl.original = actual.cp;
   cpControl.impl = actual.cp;
-  return { ...actual, cp: ((...args) => cpControl.impl(...args)) as CpFn };
+  renameControl.original = actual.rename;
+  renameControl.impl = actual.rename;
+  return {
+    ...actual,
+    cp: ((...args) => cpControl.impl(...args)) as CpFn,
+    rename: ((...args) => renameControl.impl(...args)) as RenameFn,
+  };
 });
 
 describe('workspace service', () => {
@@ -39,6 +47,7 @@ describe('workspace service', () => {
 
   afterEach(async () => {
     cpControl.impl = cpControl.original;
+    renameControl.impl = renameControl.original;
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
@@ -240,6 +249,66 @@ describe('workspace service', () => {
       await workspaces.copyOutput(projectId, '1');
 
       await expect(workspaces.copyOutput(projectId, '1')).rejects.toThrow(BuildVersionExists);
+    });
+  });
+
+  describe('restoreOutput', () => {
+    const outDir = () => join(workspaces.pathFor(projectId), 'out');
+    const outFile = (name: string) => join(outDir(), name);
+
+    /** A project whose build 1 holds `notes.txt` as "built" and a QA report, with `out/` changed since. */
+    async function builtThenChanged(): Promise<void> {
+      await workspaces.create(projectId, 'scorm');
+      await fs.writeFile(outFile('notes.txt'), 'built');
+      const buildDir = await workspaces.copyOutput(projectId, '1');
+      await fs.writeFile(join(buildDir, 'qa.json'), '{}');
+      await fs.writeFile(outFile('notes.txt'), 'changed');
+      await fs.writeFile(outFile('draft.txt'), 'not built');
+    }
+
+    function failure(code: string): NodeJS.ErrnoException {
+      return Object.assign(new Error(code), { code });
+    }
+
+    it("replaces out/ with the build's files, without its QA report, and leaves no scratch directory", async () => {
+      await builtThenChanged();
+
+      await workspaces.restoreOutput(projectId, '1');
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('built');
+      const restored = await fs.readdir(outDir());
+      expect(restored).toContain('imsmanifest.xml');
+      expect(restored).not.toContain('draft.txt');
+      expect(restored).not.toContain('qa.json');
+      expect((await fs.readdir(join(dataDir, 'projects', projectId))).sort()).toEqual(['builds', 'workspace']);
+    });
+
+    it('leaves out/ as it was when the copy fails partway', async () => {
+      await builtThenChanged();
+      const realCp = cpControl.original;
+      cpControl.impl = async (source, destination, options) => {
+        await realCp(source, destination, { ...options, filter: (path) => !path.endsWith('notes.txt') });
+        throw failure('ENOSPC');
+      };
+
+      await expect(workspaces.restoreOutput(projectId, '1')).rejects.toMatchObject({ code: 'ENOSPC' });
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('changed');
+      expect(await fs.readFile(outFile('draft.txt'), 'utf8')).toBe('not built');
+    });
+
+    it('puts the output back when the restored files cannot be swapped in', async () => {
+      await builtThenChanged();
+      const realRename = renameControl.original;
+      renameControl.impl = async (from, to) => {
+        if (String(from).endsWith('restored')) throw failure('EIO');
+        await realRename(from, to);
+      };
+
+      await expect(workspaces.restoreOutput(projectId, '1')).rejects.toMatchObject({ code: 'EIO' });
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('changed');
+      expect(await fs.readFile(outFile('draft.txt'), 'utf8')).toBe('not built');
     });
   });
 });
