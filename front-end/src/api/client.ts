@@ -12,6 +12,9 @@ import type {
   SendMessageResponse,
   UpdateProjectRequest,
   UpdateProjectResponse,
+  SettingsResponse,
+  UpdateSettingsRequest,
+  UpdateSettingsResponse,
 } from '@cdk/contract';
 
 import { readFailure } from './failure';
@@ -51,6 +54,18 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function getMe(): Promise<MeResponse> {
   return json('/api/me');
+}
+
+export function getSettings(): Promise<SettingsResponse> {
+  return json('/api/settings');
+}
+
+export function updateSettings(input: UpdateSettingsRequest): Promise<UpdateSettingsResponse> {
+  return json('/api/settings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
 }
 
 export async function startAgentSignIn(): Promise<void> {
