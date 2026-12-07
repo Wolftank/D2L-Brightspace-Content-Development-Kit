@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { AvenueChanging, FileUploading, NotFound } from '../errors.js';
+import { FileUploading, NotFound, ProjectChanging } from '../errors.js';
 import { createProjectClaims, type ProjectWork } from './claims.js';
 
 describe('project claims', () => {
   it.each([
     ['creating', NotFound],
     ['deleting', NotFound],
-    ['changing_avenue', AvenueChanging],
+    ['changing_avenue', ProjectChanging],
+    ['restoring', ProjectChanging],
     ['uploading', FileUploading],
   ] as const)('refuses other work while %s holds the project, with its refusal', (holder, refusal) => {
     const claims = createProjectClaims();
@@ -30,7 +31,7 @@ describe('project claims', () => {
     const claims = createProjectClaims();
     claims.claim('project-1', 'changing_avenue');
 
-    expect(() => claims.claim('project-1', 'uploading')).toThrow(AvenueChanging);
+    expect(() => claims.claim('project-1', 'uploading')).toThrow(ProjectChanging);
   });
 
   it('keeps each project apart', () => {

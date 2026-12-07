@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { File, Message, Project, Turn } from '../db/schema.js';
 import type { QueueTurnInput, QueueTurnResult } from '../db/turns.js';
-import { AvenueChanging, FilesNotInProject, NotFound, TurnActive } from '../errors.js';
+import { FilesNotInProject, NotFound, ProjectChanging, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import { createProjectClaims } from './claims.js';
 import { createTurnService, type TurnServiceDeps } from './turns.js';
@@ -70,7 +70,7 @@ describe('turn service', () => {
   });
 
   it.each([
-    ['an avenue change', 'changing_avenue' as const, AvenueChanging],
+    ['an avenue change', 'changing_avenue' as const, ProjectChanging],
     ['a delete', 'deleting' as const, NotFound],
   ])('is refused while %s holds the project, without queueing anything', (_case, work, refusal) => {
     const { deps, service } = setup();

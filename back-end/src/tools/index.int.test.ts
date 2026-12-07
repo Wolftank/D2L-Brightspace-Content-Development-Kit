@@ -134,9 +134,9 @@ describe('CDK tools', () => {
       const read = async () => JSON.parse((await call(toolsFor('p1'), 'get_project')).content).earlierSuggestions;
       expect(await read()).toEqual([]);
 
-      await builds.create('p1', undefined, [CRITERIA, ENGAGEMENT]);
+      await builds.create('p1', { suggestions: [CRITERIA, ENGAGEMENT] });
       await builds.create('p1');
-      await builds.create('p1', undefined, [{ ...CRITERIA, reason: 'Worded another way.' }, PURPOSE]);
+      await builds.create('p1', { suggestions: [{ ...CRITERIA, reason: 'Worded another way.' }, PURPOSE] });
 
       expect(await read()).toEqual([CRITERIA, ENGAGEMENT, PURPOSE].map(({ framework, principle, suggestion }) => ({ framework, principle, suggestion })));
     });

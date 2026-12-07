@@ -1,7 +1,7 @@
-import { AvenueChanging, FileUploading, NotFound } from '../errors.js';
+import { FileUploading, NotFound, ProjectChanging } from '../errors.js';
 
 /** Work on a project that waits on the disk, so other work on the project must not start while it runs. */
-export type ProjectWork = 'creating' | 'uploading' | 'changing_avenue' | 'deleting';
+export type ProjectWork = 'creating' | 'uploading' | 'changing_avenue' | 'restoring' | 'deleting';
 
 /** Work that can run alongside work of the same kind. Every other kind holds the project alone. */
 const SHARED_WORK: ReadonlySet<ProjectWork> = new Set(['uploading']);
@@ -16,8 +16,8 @@ export interface ProjectClaims {
    * Claims the project for `work` and returns the function that releases the
    * claim. Throws the refusal of the work holding the project when the two
    * conflict: `NotFound` while it is being created or deleted,
-   * `AvenueChanging` while its avenue is changing, and `FileUploading` while a
-   * file is being uploaded to it.
+   * `ProjectChanging` while its avenue is changing or a build is being
+   * restored, and `FileUploading` while a file is being uploaded to it.
    */
   claim(projectId: string, work: ProjectWork): () => void;
 
@@ -72,7 +72,8 @@ function refusal(work: ProjectWork): Error {
     case 'deleting':
       return new NotFound();
     case 'changing_avenue':
-      return new AvenueChanging();
+    case 'restoring':
+      return new ProjectChanging();
     case 'uploading':
       return new FileUploading();
   }

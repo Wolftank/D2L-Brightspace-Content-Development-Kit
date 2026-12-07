@@ -287,6 +287,7 @@ function runTurn(state: ProjectState, turn: Turn, scenario: Scenario): void {
             error: null,
             outputHash: null,
             suggestions: [],
+            restoredFromVersion: null,
             turnId: turn.id,
             createdAt: Date.now(),
           };

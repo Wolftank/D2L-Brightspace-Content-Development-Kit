@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CreateProjectInput as CreateProjectRow } from '../db/projects.js';
 import type { Build, Project, Turn } from '../db/schema.js';
-import { AvenueChanging, NotFound, TurnActive } from '../errors.js';
+import { NotFound, ProjectChanging, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import { createProjectClaims } from './claims.js';
 import { createProjectService, type ProjectServiceDeps } from './projects.js';
@@ -276,7 +276,7 @@ describe('project service', () => {
       const project = await service.create('owner-1', { title: 'T', avenue: 'scorm' });
       const release = deps.claims.claim(project.id, 'changing_avenue');
 
-      await expect(service.delete('owner-1', project.id, log)).rejects.toThrow(AvenueChanging);
+      await expect(service.delete('owner-1', project.id, log)).rejects.toThrow(ProjectChanging);
       expect(deps.projects.delete).not.toHaveBeenCalled();
       release();
       await service.delete('owner-1', project.id, log);

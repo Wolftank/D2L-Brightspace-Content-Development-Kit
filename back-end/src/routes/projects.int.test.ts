@@ -193,8 +193,8 @@ describe('project routes', () => {
       finishCopy();
 
       expect(during.status).toBe(409);
-      expect(during.body.error).toMatchObject({ code: 'avenue_changing', nextStep: 'wait' });
-      expect(second.body.error).toMatchObject({ code: 'avenue_changing' });
+      expect(during.body.error).toMatchObject({ code: 'project_changing', nextStep: 'wait' });
+      expect(second.body.error).toMatchObject({ code: 'project_changing' });
       expect((await change).body.project).toMatchObject({ avenue: 'topic' });
       expect((await request(server).post(`/api/projects/${projectId}/messages`).send(message)).status).toBe(202);
     });
@@ -602,7 +602,7 @@ describe('project routes', () => {
       expect(rowsReferencing(projectId).files).toBe(0);
     });
 
-    it('answers 409 avenue_changing to a delete during a format change', async () => {
+    it('answers 409 project_changing to a delete during a format change', async () => {
       const projectId = await create();
       const copy = hold();
       let copying = false;
@@ -621,7 +621,7 @@ describe('project routes', () => {
       copy.finish();
 
       expect(during.status).toBe(409);
-      expect(during.body.error).toMatchObject({ code: 'avenue_changing', nextStep: 'wait' });
+      expect(during.body.error).toMatchObject({ code: 'project_changing', nextStep: 'wait' });
       expect((await changing).status).toBe(200);
       expect(projectsRepo.getById(projectId)).toBeDefined();
     });

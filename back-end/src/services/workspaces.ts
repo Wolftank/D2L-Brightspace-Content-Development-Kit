@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { BuildableAvenue } from '@cdk/contract';
 import { WorkspaceMissing } from '../errors.js';
 import { AVENUE_SKILL, KIT_DIR } from '../kit.js';
+import { log } from '../log.js';
+
+/** The QA report's file in a build version's directory, beside the files copied from `out/`. */
+export const QA_REPORT_FILE = 'qa.json';
 
 // Windows can hold a file open for a moment (the preview server, antivirus)
 // right after it was written. Three attempts, 100ms apart, clears that
@@ -59,6 +63,13 @@ export interface WorkspaceService {
    * overwrite an existing build version.
    */
   copyOutput(projectId: string, version: string): Promise<string>;
+
+  /**
+   * Replaces `out/` with the files `copyOutput` put in `builds/<version>/`.
+   * The files are copied into the project's `restore/` directory and swapped
+   * in from there, so a failure leaves `out/` as it was.
+   */
+  restoreOutput(projectId: string, version: string): Promise<void>;
 }
 
 /** `copyOutput` was asked to create a build version that already exists on disk. */
@@ -146,6 +157,28 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     return dest;
   }
 
+  async function restoreOutput(projectId: string, version: string): Promise<void> {
+    const outDir = join(await locate(projectId), 'out');
+    const buildDir = buildPathFor(projectId, version);
+    const scratchDir = join(projectDir(projectId), 'restore');
+    const restoredDir = join(scratchDir, 'restored');
+    const replacedDir = join(scratchDir, 'replaced');
+
+    await removeWithRetry(scratchDir);
+    await copyWithRetry(buildDir, restoredDir, (source) => relative(buildDir, source) !== QA_REPORT_FILE);
+    await renameWithRetry(outDir, replacedDir);
+    try {
+      await renameWithRetry(restoredDir, outDir);
+    } catch (err) {
+      await renameWithRetry(replacedDir, outDir);
+      throw err;
+    }
+    // The swap is done, so a scratch directory that can't be removed waits for the next restore.
+    await removeWithRetry(scratchDir).catch((err: unknown) => {
+      log.warn({ projectId, err }, 'The restore scratch directory could not be removed');
+    });
+  }
+
   return {
     pathFor,
     locate,
@@ -157,6 +190,7 @@ export function createWorkspaceService(deps: WorkspaceServiceDeps): WorkspaceSer
     hashOutput,
     starterHash: (avenue) => hashDir(starterDir(avenue)),
     copyOutput,
+    restoreOutput,
   };
 }
 
@@ -208,11 +242,21 @@ async function collectRelativePaths(dir: string, prefix = ''): Promise<string[]>
   return out;
 }
 
-/** Copies `src` to `dest`, retrying past transient Windows EBUSY/EPERM locks. */
-async function copyWithRetry(src: string, dest: string): Promise<void> {
+/** Copies `src` to `dest`, or only the paths `filter` accepts, retrying past transient Windows EBUSY/EPERM locks. */
+async function copyWithRetry(src: string, dest: string, filter?: (source: string) => boolean): Promise<void> {
+  await retryPastLocks(() => fs.cp(src, dest, { recursive: true, filter }));
+}
+
+/** Renames `from` to `to`, retrying past transient Windows EBUSY/EPERM locks. */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  await retryPastLocks(() => fs.rename(from, to));
+}
+
+/** Runs `work` up to `LOCK_RETRY_ATTEMPTS` times while it fails with EBUSY or EPERM. */
+async function retryPastLocks(work: () => Promise<void>): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await fs.cp(src, dest, { recursive: true });
+      await work();
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
