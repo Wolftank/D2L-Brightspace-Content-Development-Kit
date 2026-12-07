@@ -23,7 +23,9 @@ export interface Config {
   /** The agent that runs turns. */
   driver: DriverName;
   /** The caps on every turn the agent runs. */
-  turnLimits: Required<TurnLimits>;
+  turnLimits: Required<Pick<TurnLimits, 'maxSteps' | 'maxBudgetUsd'>>;
+  /** The most wall-clock minutes one request may take. */
+  maxTurnMinutes: number;
   /** The origin the app is opened at, and the only one that may frame the preview. */
   appOrigin: string;
   /** Where build previews are served: `http://preview.localhost:<port>`, on the back end's own port. */
@@ -44,6 +46,7 @@ const LOGGED_SETTINGS = {
   dataDir: true,
   driver: true,
   turnLimits: true,
+  maxTurnMinutes: true,
   appOrigin: true,
   previewOrigin: true,
   launchToken: false,
@@ -68,6 +71,7 @@ export class ConfigError extends Error {
 const PORT_RULE = 'must be a whole number from 1 to 65535';
 const STEPS_RULE = 'must be a whole number of 1 or more';
 const BUDGET_RULE = 'must be a number of US dollars greater than 0, such as 2.5';
+const MINUTES_RULE = 'must be a number of minutes greater than 0 and at most 1440, such as 60 or 2.5';
 const ORIGIN_RULE = 'must be an http or https origin with no path, such as http://127.0.0.1:5173';
 
 /** Whether `value` is an http(s) URL made of a scheme, host and optional port only. */
@@ -98,6 +102,12 @@ const settingsSchema = z.object({
     .transform(Number)
     .pipe(z.number().positive(BUDGET_RULE))
     .default(10),
+  AGENT_MAX_TURN_MINUTES: z
+    .string()
+    .regex(/^\d+(\.\d+)?$/, MINUTES_RULE)
+    .transform(Number)
+    .pipe(z.number().positive(MINUTES_RULE).max(1440, MINUTES_RULE))
+    .default(60),
   PORT: z
     .string()
     .regex(/^\d+$/, PORT_RULE)
@@ -141,6 +151,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     dataDir: resolve(BACK_END_DIR, settings.DATA_DIR ?? defaultDataDir(env)),
     driver: settings.AGENT_DRIVER,
     turnLimits: { maxSteps: settings.AGENT_MAX_STEPS, maxBudgetUsd: settings.AGENT_MAX_BUDGET_USD },
+    maxTurnMinutes: settings.AGENT_MAX_TURN_MINUTES,
     appOrigin: settings.APP_ORIGIN,
     previewOrigin: `http://${PREVIEW_HOSTNAME}:${settings.PORT}`,
     launchToken: settings.LAUNCH_TOKEN,

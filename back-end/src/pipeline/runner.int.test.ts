@@ -236,12 +236,12 @@ describe('runner, end to end', () => {
   }
 
   /** Runs turns with `driver`'s agent, capped by `turnLimits`. */
-  function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits): void {
+  function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits, maxTurnMinutes = 60): void {
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
     const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims: createProjectClaims() });
     const suggestions = createSuggestionStore();
     sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds, suggestions }, id) });
-    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits });
+    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits, maxTurnMinutes });
   }
 
   beforeEach(async () => {
@@ -495,6 +495,38 @@ describe('runner, end to end', () => {
     expect(turnRow('smaller')).toMatchObject({ status: 'completed', usage: { steps: 2 } });
   });
 
+  it('ends a turn at its time limit with time_limit_exceeded and keeps changes made so far', async () => {
+    const slowDriver: Pick<AgentDriver, 'open'> = {
+      async open(req) {
+        return {
+          sessionId: req.sessionId,
+          send(_input, _settings, _limits, signal) {
+            let resolveResult!: (result: TurnResult) => void;
+            const result = new Promise<TurnResult>((resolve) => { resolveResult = resolve; });
+            const events = (async function* (): AsyncGenerator<AgentEvent> {
+              yield { kind: 'tool_start', callId: 'call-1', name: 'Write', summary: 'Writing notes.txt', category: 'writing' as const };
+              await fs.writeFile(join(req.workspaceDir, 'out', 'notes.txt'), 'partial work');
+              yield { kind: 'tool_end', callId: 'call-1', ok: true };
+              await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+              resolveResult({ status: 'cancelled', sessionId: null, text: '', usage: { steps: 1 } });
+            })();
+            return { events, result };
+          },
+          async close() {},
+        };
+      },
+    };
+    useAgent(slowDriver, { maxSteps: 60, maxBudgetUsd: 10 }, 0.01);
+    queueTurn('slow', 'queued', 'Do something slow');
+
+    await runner.executeTurn('slow');
+
+    const error = { code: 'time_limit_exceeded', message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' };
+    expect(turnRow('slow')).toMatchObject({ status: 'failed', error });
+    expect(events.after(projectId, 0).at(-1)).toMatchObject({ kind: 'turn.failed', payload: { error } });
+    expect(await fs.readFile(join(workspaces.pathFor(projectId), 'out', 'notes.txt'), 'utf8')).toBe('partial work');
+  });
+
   describe('cancelling', () => {
     let openedWith: Array<string | null>;
     let working: Promise<void>;
@@ -542,6 +574,25 @@ describe('runner, end to end', () => {
       expect(turnRow('queued')).toMatchObject({ status: 'cancelled', startedAt: null });
       expect(events.after(projectId, 0).map((event) => event.kind)).toEqual(['turn.cancelled']);
       expect(openedWith).toEqual([]);
+    });
+
+    it('ends a turn at its time limit with time_limit_exceeded and keeps its output for the next turn', async () => {
+      useAgent(draftingDriver(openedWith, () => {}), { maxSteps: 60, maxBudgetUsd: 10 }, 0.01);
+      queueTurn('timed-out', 'queued', 'Write a draft');
+
+      await runner.executeTurn('timed-out');
+
+      const error = { code: 'time_limit_exceeded', message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' };
+      expect(turnRow('timed-out')).toMatchObject({ status: 'failed', error });
+      expect(createBuildsRepo(db).listByProject(projectId)).toEqual([]);
+
+      useAgent(draftingDriver(openedWith, () => {}), { maxSteps: 60, maxBudgetUsd: 10 });
+      queueTurn('follow-up', 'queued', 'Now add notes');
+      await runner.executeTurn('follow-up');
+
+      expect(turnRow('follow-up').status).toBe('completed');
+      expect(openedWith).toEqual([null, 'agent-session-1']);
+      expect(createBuildsRepo(db).listByProject(projectId)).toHaveLength(1);
     });
 
     it('cancels the running turn when the back end shuts down, so the next start leaves it cancelled, not interrupted', async () => {

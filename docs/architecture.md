@@ -259,8 +259,8 @@ Runner rules:
 1. One active turn per project. Per-instructor concurrency cap: 1 in local mode, configurable in hosted mode. Extra turns wait in `queued`. V1 enforces the per-project rule when a message is posted and has no per-instructor cap, so a turn stays `queued` only until the runner starts it.
 2. Every driver text, tool, status, or notice event becomes an Event row **and** a live push, in that order, except a status or notice whose text repeats the turn's latest status line. When the driver's events end, every tool call without a `tool.finished` gets one with `ok: false`.
 3. When the driver's result arrives, the runner hands the session back to the session service: `release` after a completed result, `close` after anything else, so a failed or aborted agent process is never reused. On a completed result it stores each nonempty agent message in order and emits `message.completed` for each. Assistant message boundaries from the driver determine distinct message IDs; tool steps do not split text by themselves. The driver's final message completes the last reply, or its streamed text is used when that is empty. The turn's `replyId` references the final stored reply. It then builds per rule 6 and marks the turn.
-4. Every turn ends with exactly one of `turn.completed`, `turn.failed`, and `turn.cancelled`. A failed turn's `error` is `{ code, message, nextStep }`: the code from the driver, or `workspace_missing`, `interrupted`, or `internal_error` from the runner, with the fixed plain-language message and next step for that code from [Errors](#errors). The technical detail goes to the server log.
-5. `POST /turns/:id/cancel` cancels a turn. A `queued` turn becomes `cancelled` without starting. A `running` turn's abort signal fires: the driver stops the agent and returns `cancelled`, and the runner closes the session (rule 3), stores no reply, and makes no build. Output in `out/` stays for the next completed turn to build (rule 6), and the next message continues the same agent session. A cancel after the agent has finished changes nothing. On the desktop app's `shutdown` message, when its channel to the app closes, or on `SIGINT` or `SIGTERM`, the back end cancels every running turn this way, waits for each to end, closes the sessions and the database, and exits. A turn has no time limit; `AGENT_MAX_STEPS` and `AGENT_MAX_BUDGET_USD` end one that runs away.
+4. Every turn ends with exactly one of `turn.completed`, `turn.failed`, and `turn.cancelled`. A failed turn's `error` is `{ code, message, nextStep }`: the code from the driver, or `workspace_missing`, `interrupted`, `time_limit_exceeded`, or `internal_error` from the runner, with the fixed plain-language message and next step for that code from [Errors](#errors). The technical detail goes to the server log.
+5. `POST /turns/:id/cancel` cancels a turn. A `queued` turn becomes `cancelled` without starting. A `running` turn's abort signal fires: the driver stops the agent and returns `cancelled`, and the runner closes the session (rule 3), stores no reply, and makes no build. Output in `out/` stays for the next completed turn to build (rule 6), and the next message continues the same agent session. A cancel after the agent has finished changes nothing. On the desktop app's `shutdown` message, when its channel to the app closes, or on `SIGINT` or `SIGTERM`, the back end cancels every running turn this way, waits for each to end, closes the sessions and the database, and exits. A running turn that reaches `AGENT_MAX_TURN_MINUTES` is stopped the same way and ends `failed` with `time_limit_exceeded`. `AGENT_MAX_STEPS` and `AGENT_MAX_BUDGET_USD` end one that runs away.
 6. At the end of a completed turn, the runner compares the workspace service's hash of `out/` with the `outputHash` of the project's latest build, or with `out/` at the turn's start before the project's first build. When they differ it creates a build, with the QA gate and the suggestions the agent recorded in the turn. A turn that makes no build, fails, or is cancelled drops its suggestions, and a build without any gets an empty list. A project with no avenue, or whose `out/` is its avenue's untouched starter, gets no build. This builds a turn's changes without relying on the agent to remember and, once the project has a build, also builds output a failed, cancelled, or interrupted turn left unbuilt. A build that fails the QA gate leaves the turn `completed`.
 7. On boot, once the back end holds its port and before it handles a request, every turn still `queued` or `running` becomes `failed` with `error.code = 'interrupted'`. Its message and the workspace output are kept, and the UI offers to resend. Every build still `checking` becomes `failed` with the same code. A back end that shut down (rule 5) leaves none.
 
@@ -282,7 +282,7 @@ Every error an instructor can see has a `code`, a `message` that says in plain l
 
 ### Turn errors
 
-A failed turn's `error`, stored on the turn and sent in `turn.failed`. The runner adds `workspace_missing`, `interrupted`, and `internal_error` to the driver's codes.
+A failed turn's `error`, stored on the turn and sent in `turn.failed`. The runner adds `workspace_missing`, `interrupted`, `time_limit_exceeded`, and `internal_error` to the driver's codes.
 
 | Code | Message | Next step |
 | --- | --- | --- |
@@ -296,6 +296,7 @@ A failed turn's `error`, stored on the turn and sent in `turn.failed`. The runne
 | `no_result` | The agent stopped unexpectedly before it finished. | `send_again` |
 | `driver_error` | The agent stopped unexpectedly before it finished. | `send_again` |
 | `workspace_missing` | This project's files are missing, so the request couldn't run. | `new_project` |
+| `time_limit_exceeded` | The request ran longer than allowed. Changes made so far are kept. | `smaller_request` |
 | `interrupted` | The app closed before this request finished. Changes made so far are kept. | `send_again` |
 | `internal_error` | Something went wrong while running this request. | `send_again` |
 
@@ -448,7 +449,7 @@ A workspace is the directory where the agent works on one project. It holds the 
 
 Layers 1 to 3 ship with V1. Layer 5 is a driver-internal decision for hosted mode.
 
-**Bounds per turn.** The driver takes a step limit and a dollar budget and enforces them through its agent. The runner sets both from `AGENT_MAX_STEPS` and `AGENT_MAX_BUDGET_USD`; there is no wall-clock limit (Runner rule 5).
+**Bounds per turn.** The driver takes a step limit and a dollar budget and enforces them through its agent. The runner sets both from `AGENT_MAX_STEPS` and `AGENT_MAX_BUDGET_USD`; a turn that reaches `AGENT_MAX_TURN_MINUTES` is stopped and ends `failed` with `time_limit_exceeded` (Runner rule 5).
 
 **Agent state.** Each agent keeps transcripts, settings, and sign-in under its own configuration directory, listed per agent in [drivers.md](drivers.md). In local mode, leave the defaults so the instructor's existing sign-in is used. In hosted mode, point each at a directory owned by the service account so state has one known home; transcripts are already separated per project because every agent keys them by workspace. Deleting a project has the driver delete the agent's saved sessions for its workspace (`deleteSessions`); what each agent leaves behind is in [drivers.md](drivers.md).
 

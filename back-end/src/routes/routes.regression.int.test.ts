@@ -197,6 +197,7 @@ describe('R8 regression: project, message and build routes', () => {
       projects: projectsRepo,
       settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
+      maxTurnMinutes: 60,
     });
     const claims = createProjectClaims();
     deps = fakeDeps({
