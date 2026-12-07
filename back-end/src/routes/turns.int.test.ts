@@ -115,6 +115,7 @@ describe('POST /api/turns/:turnId/cancel', () => {
       projects: projectsRepo,
       settings: defaultSettings,
       turnLimits: { maxSteps: 60, maxBudgetUsd: 10 },
+      maxTurnMinutes: 60,
     });
     deps = fakeDeps({
       users: createUsersRepo(db),
