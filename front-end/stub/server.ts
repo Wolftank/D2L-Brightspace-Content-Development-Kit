@@ -9,6 +9,11 @@ import type {
   ProjectFile,
   UploadFileResponse,
   ApiErrorBody,
+  AgentSettings,
+  ModelOption,
+  SettingsResponse,
+  UpdateSettingsRequest,
+  UpdateSettingsResponse,
   Build,
   BuildResponse,
   ChatMessage,
@@ -40,7 +45,65 @@ const KEEPALIVE_MS = 15_000;
 
 
 const user: User = { id: 'stub-user', displayName: 'Stub Instructor', email: null, role: 'instructor' };
+const availableModels: ModelOption[] = [
+  {
+    id: 'sonnet',
+    name: 'Claude Sonnet',
+    description: 'Balanced performance for everyday tasks.',
+    efforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'opus',
+    name: 'Claude Opus',
+    description: 'Advanced reasoning for complex tasks.',
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  {
+    id: 'haiku',
+    name: 'Claude Haiku',
+    description: 'Fast responses for simpler tasks.',
+    efforts: [],
+  },
+];
 
+let agentSettings: AgentSettings = {
+  model: 'sonnet',
+  effort: null,
+};
+
+function updateAgentSettings(body: unknown): UpdateSettingsResponse {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new HttpError('invalid_request');
+  }
+
+  const input = body as UpdateSettingsRequest;
+  const modelId = input.model ?? agentSettings.model;
+  const model = availableModels.find(option => option.id === modelId);
+
+  if (!model) {
+    throw new HttpError('invalid_request');
+  }
+
+  let effort =
+    input.effort === undefined
+      ? agentSettings.effort
+      : input.effort;
+
+  if (effort !== null && !model.efforts.includes(effort)) {
+    if (input.effort !== undefined) {
+      throw new HttpError('invalid_request');
+    }
+
+    effort = null;
+  }
+
+  agentSettings = {
+    model: model.id,
+    effort,
+  };
+
+  return { settings: agentSettings };
+}
 type Scenario = 'error-action' | 'signed-out' | 'cancelled' | 'meaningful-progress' | 'ok' | 'qa-fail' | 'turn-fail' | 'long-step' | 'long-feed' | 'multi-message' | 'drop' | 'drop-lost';
 
 interface StoredEvent {
@@ -617,7 +680,27 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body: MeResponse = { user, mode: 'local', agent: { name: 'stub', ok: !signedOut } };
     return sendJson(res, 200, body);
   }
+  if (resource === 'settings' && !id) {
+    if (method === 'GET') {
+      const signedOut = (req.headers.cookie ?? '')
+        .includes(SIGNED_OUT_COOKIE + '=1');
 
+      const body: SettingsResponse = {
+        settings: agentSettings,
+        models: signedOut ? [] : availableModels,
+      };
+
+      return sendJson(res, 200, body);
+    }
+
+    if (method === 'PATCH') {
+      return sendJson(
+        res,
+        200,
+        updateAgentSettings(await readJson(req)),
+      );
+    }
+  }
   if (resource === 'projects') {
     if (method === 'GET' && !id) return sendJson(res, 200, listProjects());
     if (method === 'POST' && !id) return sendJson(res, 201, createProject(await readJson(req)));
