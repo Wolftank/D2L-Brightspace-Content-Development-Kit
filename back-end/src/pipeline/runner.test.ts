@@ -150,6 +150,7 @@ function setup(options: { session?: AgentSession; hashes?: string[]; suggestions
       get: vi.fn((_userId: string) => SETTINGS),
     },
     turnLimits: TURN_LIMITS,
+    maxTurnMinutes: 60,
   } satisfies RunnerDeps;
 
   const kinds = () => appended.map((event) => event.kind);
@@ -158,6 +159,7 @@ function setup(options: { session?: AgentSession; hashes?: string[]; suggestions
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -587,25 +589,20 @@ describe('runner', () => {
   it('fails a cancelled turn as time_limit_exceeded when the time limit fires', async () => {
     vi.useFakeTimers();
     const cancelled: TurnResult = { status: 'cancelled', sessionId: null, text: '', usage: { steps: 2 } };
-    const signals: AbortSignal[] = [];
-    const session: AgentSession = {
-      sessionId: null,
-      send: vi.fn((_input, _settings, _limits, signal: AbortSignal) => {
-        signals.push(signal);
-        return {
-          events: (async function* () {})(),
-          result: new Promise<TurnResult>((resolve) => {
-            signal.addEventListener('abort', () => resolve(cancelled), { once: true });
-          }),
-        };
-      }),
-      close: vi.fn(async () => {}),
-    };
-    const { deps } = setup({ session, hashes: ['same', 'same'] });
-    (deps as RunnerDeps).turnLimits = { ...TURN_LIMITS, maxTurnMinutes: 2 };
-    const runner2 = createRunner(deps);
+    const { session, signals } = scriptedSession([], cancelled);
+    session.send = vi.fn((_input, _settings, _limits, signal: AbortSignal) => {
+      signals.push(signal);
+      return {
+        events: (async function* () {})(),
+        result: new Promise<TurnResult>((resolve) => {
+          signal.addEventListener('abort', () => resolve(cancelled), { once: true });
+        }),
+      };
+    });
+    const { deps, runner } = setup({ session, hashes: ['same', 'same'] });
+    deps.maxTurnMinutes = 2;
 
-    const ended = runner2.executeTurn('turn-1');
+    const ended = runner.executeTurn('turn-1');
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     await ended;
 
@@ -614,7 +611,6 @@ describe('runner', () => {
       'turn-1',
       expect.objectContaining({ status: 'failed', error: expect.objectContaining({ code: 'time_limit_exceeded' }) }),
     );
-    vi.useRealTimers();
   });
 
   it('fails every interrupted turn with code interrupted', () => {

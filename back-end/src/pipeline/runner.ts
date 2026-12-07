@@ -51,6 +51,8 @@ export interface RunnerDeps {
   settings: Pick<SettingsService, 'get'>;
   /** The caps on every turn. */
   turnLimits: TurnLimits;
+  /** The most wall-clock minutes one request may take. */
+  maxTurnMinutes: number;
 }
 
 /** Runs instructor requests through the agent, one turn at a time per project. */
@@ -92,6 +94,8 @@ interface Conversation {
   result: TurnResult;
   replies: StreamedReply[];
 }
+
+const TIME_LIMIT = 'time_limit';
 
 export function createRunner(deps: RunnerDeps): Runner {
   function append<K extends EventKind>(turn: Turn, kind: K, payload: EventPayloads[K]): void {
@@ -266,31 +270,21 @@ export function createRunner(deps: RunnerDeps): Runner {
     const feed = statusFeed(turn);
     deps.suggestions.take(turn.projectId);
 
-    let timedOut = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (deps.turnLimits.maxTurnMinutes !== undefined) {
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, deps.turnLimits.maxTurnMinutes * 60_000);
-    }
+    const timer = setTimeout(() => controller.abort(TIME_LIMIT), deps.maxTurnMinutes * 60_000);
 
     let conversation: Conversation;
     try {
       conversation = await converseInSession(turn, input, settings, replyId, feed, controller);
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(timer);
     }
     const { result, replies } = conversation;
     const suggestions = deps.suggestions.take(turn.projectId);
 
     if (result.status === 'cancelled') {
-      if (timedOut) {
-        const durationMin = deps.turnLimits.maxTurnMinutes!;
-        turnLog(turn).warn({ durationMin }, 'Turn hit the time limit');
-        return failure(turn, 'time_limit_exceeded', `Turn exceeded the ${durationMin}-minute time limit`, { usage: result.usage });
-      }
-      return { status: 'cancelled', usage: result.usage };
+      if (controller.signal.reason !== TIME_LIMIT) return { status: 'cancelled', usage: result.usage };
+      const minutes = ((Date.now() - turn.startedAt) / 60_000).toFixed(1);
+      return failure(turn, 'time_limit_exceeded', `Stopped after ${minutes} minutes, at the ${deps.maxTurnMinutes}-minute time limit`, { usage: result.usage });
     }
     if (result.status === 'failed') {
       const error = result.error ?? { code: 'agent_error', message: 'The driver reported no error' };

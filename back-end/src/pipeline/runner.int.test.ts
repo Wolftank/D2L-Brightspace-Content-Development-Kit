@@ -235,12 +235,12 @@ describe('runner, end to end', () => {
   }
 
   /** Runs turns with `driver`'s agent, capped by `turnLimits`. */
-  function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits): void {
+  function useAgent(driver: Pick<AgentDriver, 'open'>, turnLimits: TurnLimits, maxTurnMinutes = 60): void {
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
     const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
     const suggestions = createSuggestionStore();
     sessions = createSessionService({ projects, workspaces, driver, tools: (id) => createCdkTools({ projects, avenues, workspaces, builds, suggestions }, id) });
-    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits });
+    runner = createRunner({ turns: createTurnsRepo(db), messages, files: createFilesRepo(db), events, sessions, workspaces, builds, suggestions, projects, settings, turnLimits, maxTurnMinutes });
   }
 
   beforeEach(async () => {
@@ -515,7 +515,7 @@ describe('runner, end to end', () => {
         };
       },
     };
-    useAgent(slowDriver, { maxSteps: 60, maxBudgetUsd: 10, maxTurnMinutes: 0.01 });
+    useAgent(slowDriver, { maxSteps: 60, maxBudgetUsd: 10 }, 0.01);
     queueTurn('slow', 'queued', 'Do something slow');
 
     await runner.executeTurn('slow');
@@ -573,6 +573,25 @@ describe('runner, end to end', () => {
       expect(turnRow('queued')).toMatchObject({ status: 'cancelled', startedAt: null });
       expect(events.after(projectId, 0).map((event) => event.kind)).toEqual(['turn.cancelled']);
       expect(openedWith).toEqual([]);
+    });
+
+    it('ends a turn at its time limit with time_limit_exceeded and keeps its output for the next turn', async () => {
+      useAgent(draftingDriver(openedWith, () => {}), { maxSteps: 60, maxBudgetUsd: 10 }, 0.01);
+      queueTurn('timed-out', 'queued', 'Write a draft');
+
+      await runner.executeTurn('timed-out');
+
+      const error = { code: 'time_limit_exceeded', message: 'The request ran longer than allowed. Changes made so far are kept.', nextStep: 'smaller_request' };
+      expect(turnRow('timed-out')).toMatchObject({ status: 'failed', error });
+      expect(createBuildsRepo(db).listByProject(projectId)).toEqual([]);
+
+      useAgent(draftingDriver(openedWith, () => {}), { maxSteps: 60, maxBudgetUsd: 10 });
+      queueTurn('follow-up', 'queued', 'Now add notes');
+      await runner.executeTurn('follow-up');
+
+      expect(turnRow('follow-up').status).toBe('completed');
+      expect(openedWith).toEqual([null, 'agent-session-1']);
+      expect(createBuildsRepo(db).listByProject(projectId)).toHaveLength(1);
     });
 
     it('cancels the running turn when the back end shuts down, so the next start leaves it cancelled, not interrupted', async () => {
