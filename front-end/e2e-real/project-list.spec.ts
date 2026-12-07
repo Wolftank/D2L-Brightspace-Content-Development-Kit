@@ -87,7 +87,7 @@ test('deleting a project removes it from the list, the back end and the data fol
 
   await page.goto(projectUrl);
   await page.getByRole('button', { name: 'Stop request' }).click();
-  await expect(page.getByText('Request stopped. You can send a follow-up.')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByLabel('Conversation history').getByText('Request stopped.', { exact: true })).toBeVisible({ timeout: 20_000 });
   await page.getByRole('link', { name: 'My projects', exact: true }).click();
   await row.getByRole('button', { name: 'Delete' }).click();
   await dialog.getByRole('button', { name: 'Delete project' }).click();
