@@ -14,7 +14,7 @@ import type { TurnService } from './services/turns.js';
 export interface Deps {
   users: UsersRepo;
   projects: ProjectService;
-  avenues: Pick<AvenueService, 'setForOwner' | 'changing'>;
+  avenues: Pick<AvenueService, 'setForOwner'>;
   turns: TurnService;
   messages: MessageService;
   files: FileService;

@@ -136,6 +136,25 @@ describe('server startup', () => {
     expect(storedBuild()).toMatchObject({ status: 'failed', error: { code: 'interrupted' } });
   }, 30_000);
 
+  it('removes a folder left behind by a delete once it holds its port, and keeps the folders of stored projects', async () => {
+    const port = await listenOnFreePort();
+    await closeBlocker();
+    const kept = join(dataDir, 'projects', 'project-1', 'workspace', 'out');
+    const leftover = join(dataDir, 'projects', 'deleted-project', 'workspace', 'files');
+    await fs.mkdir(kept, { recursive: true });
+    await fs.mkdir(leftover, { recursive: true });
+    await fs.writeFile(join(leftover, 'syllabus.pdf'), '%PDF-1.7');
+
+    await runServer(port, { AGENT_DRIVER: 'scripted' });
+
+    // A record reaches standard output before the log file.
+    await vi.waitFor(async () =>
+      expect(await logRecords()).toContainEqual(expect.objectContaining({ msg: 'Leftover project folder removed', projectId: 'deleted-project' })),
+    );
+    await expect(fs.access(join(dataDir, 'projects', 'deleted-project'))).rejects.toThrow();
+    await expect(fs.access(kept)).resolves.toBeUndefined();
+  }, 30_000);
+
   it.each([
     ['sends the shutdown message, as the app does when it quits', 'app quit', (server: ChildProcess) => server.send('shutdown')],
     ['closes its channel, as when the app crashes', 'app gone', (server: ChildProcess) => server.disconnect()],

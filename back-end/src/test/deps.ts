@@ -1,6 +1,7 @@
 import type { User } from '../db/schema.js';
 import type { Deps } from '../deps.js';
 import type { RunnerDeps } from '../pipeline/runner.js';
+import type { ProjectServiceDeps } from '../services/projects.js';
 import type { TurnServiceDeps } from '../services/turns.js';
 
 function unused(): never {
@@ -24,12 +25,12 @@ export const defaultSettings: RunnerDeps['settings'] = { get: () => ({ model: 'c
 export function fakeDeps(used: Partial<Deps> = {}): Deps {
   return {
     users: { ensureLocalUser: () => FAKE_USER, get: (id) => (id === FAKE_USER.id ? FAKE_USER : undefined) },
-    projects: { create: unused, get: unused, list: unused, rename: unused },
-    avenues: { setForOwner: unused, changing: () => false },
+    projects: { create: unused, get: unused, list: unused, rename: unused, delete: unused, removeLeftovers: unused },
+    avenues: { setForOwner: unused },
     turns: { start: unused, cancel: unused },
     messages: { list: unused },
     builds: { get: unused, download: unused, previewFile: unused },
-    events: { append: unused, after: unused, subscribe: unused },
+    events: { append: unused, after: unused, subscribe: unused, end: unused },
     settings: { withModels: unused, update: unused },
     files: { upload: unused, list: unused },
     driver: { name: 'claude', probe: async () => ({ ok: true }), signIn: () => {} },
@@ -37,3 +38,9 @@ export function fakeDeps(used: Partial<Deps> = {}): Deps {
     ...used,
   };
 }
+
+/** Sessions for a project service whose projects never had an open session. */
+export const noSessions: ProjectServiceDeps['sessions'] = { close: async () => {} };
+
+/** An agent that saved no sessions, for a project service that deletes projects. */
+export const noAgentSessions: ProjectServiceDeps['driver'] = { deleteSessions: async () => 0 };
