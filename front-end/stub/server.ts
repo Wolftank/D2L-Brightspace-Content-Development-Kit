@@ -47,7 +47,7 @@ interface ProjectState {
   subscribers: Set<(event: StoredEvent) => void>;
   streamDrops: Set<() => void>;
   refuseNextStream: boolean;
-  failNextHistory: boolean;
+  failHistory: boolean;
   activeTurn: Turn | null;
   turns: Map<string, Turn>;
 }
@@ -299,8 +299,7 @@ function runTurn(state: ProjectState, turn: Turn, scenario: Scenario): void {
           turn.usage = { inputTokens: 4200, outputTokens: 900, costUsd: 0.03, steps: 4 };
           state.activeTurn = null;
           const sent = state.messages.find(message => message.id === turn.messageId);
-          if (sent && textOf(sent.content).includes('[history-fail]')) state.failNextHistory = true;
-          append(state, 'turn.completed', { turnId: turn.id, usage: turn.usage });
+          if (sent && textOf(sent.content).includes('[history-fail]')) state.failHistory = true;          append(state, 'turn.completed', { turnId: turn.id, usage: turn.usage });
         },
       ],
     );
@@ -358,7 +357,7 @@ function createProject(body: unknown): CreateProjectResponse {
     subscribers: new Set(),
     streamDrops: new Set(),
     refuseNextStream: false,
-    failNextHistory: false,
+    failHistory: false,
     activeTurn: null,
     turns: new Map(),
   });
@@ -496,10 +495,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (id && !sub && method === 'GET') return sendJson(res, 200, projectView(getProject(id)));
     if (id && sub === 'messages' && method === 'GET') {
       const state = getProject(id);
-      if (state.failNextHistory) {
-        state.failNextHistory = false;
-        throw new HttpError('internal_error');
-      }
+      if (state.failHistory) throw new HttpError('internal_error');
       return sendJson(res, 200, { items: state.messages.map(message => ({ ...message,
         ...(message.role === 'instructor' && message.turnId ? { turn: state.turns.get(message.turnId) } : {}),
       })) });

@@ -101,7 +101,8 @@ test.describe('accessibility baseline', () => {
   test('sign-in next step', async ({ page }, testInfo) => {
     await startRequest(page, '[sign_in] Create a practice quiz.');
     const chat = page.getByLabel('Conversation history');
-    await expect(chat.getByRole('button', { name: 'Sign in to Claude' })).toBeVisible({ timeout: TURN_TIMEOUT });
+    await expect(chat.getByRole('alert')).toContainText('The agent stopped', { timeout: TURN_TIMEOUT });
+    await expect(chat.getByRole('link', { name: 'Sign in to the agent' })).toBeVisible();
     await scan(page, testInfo, 'sign-in next step');
   });
 
@@ -115,6 +116,7 @@ test.describe('accessibility baseline', () => {
   test('history failed to load', async ({ page }, testInfo) => {
     await startRequest(page, '[history-fail] Create a practice quiz.');
     await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
+    console.log('URL before reload:', page.url());
     await page.reload();
     await expect(page.getByRole('button', { name: 'Try loading the conversation again' })).toBeVisible();
     await scan(page, testInfo, 'history failed to load');
