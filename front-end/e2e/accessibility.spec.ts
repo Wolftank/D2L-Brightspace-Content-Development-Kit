@@ -43,7 +43,7 @@ async function scan(page: Page, testInfo: TestInfo, state: string) {
 }
 
 async function startRequest(page: Page, request: string) {
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('Accessibility baseline');
   await page.getByLabel('What should students learn or do?').fill(request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -55,7 +55,7 @@ test.describe('accessibility baseline', () => {
   });
 
   test('empty form', async ({ page }, testInfo) => {
-    await page.goto('/');
+    await page.goto('/?new=1');
     await expect(page.getByRole('heading', { name: 'Create an activity' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await scan(page, testInfo, 'empty form');
@@ -89,4 +89,35 @@ test.describe('accessibility baseline', () => {
     await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
     await scan(page, testInfo, 'QA failed');
   });
+
+  test('turn failed', async ({ page }, testInfo) => {
+    await startRequest(page, '[turn-fail] Create a practice quiz.');
+    const chat = page.getByLabel('Conversation history');
+    await expect(chat.getByRole('alert')).toContainText('The agent stopped', { timeout: TURN_TIMEOUT });
+    await expect(chat.getByRole('button', { name: 'Send again' })).toBeVisible();
+    await scan(page, testInfo, 'turn failed');
+  });
+
+  test('sign-in next step', async ({ page }, testInfo) => {
+    await startRequest(page, '[sign_in] Create a practice quiz.');
+    const chat = page.getByLabel('Conversation history');
+    await expect(chat.getByRole('button', { name: 'Sign in to Claude' })).toBeVisible({ timeout: TURN_TIMEOUT });
+    await scan(page, testInfo, 'sign-in next step');
+  });
+
+  test('connection lost', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await startRequest(page, '[drop-lost] Create a practice quiz.');
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible({ timeout: 40_000 });
+    await scan(page, testInfo, 'connection lost');
+  });
+
+  test('history failed to load', async ({ page }, testInfo) => {
+    await startRequest(page, '[history-fail] Create a practice quiz.');
+    await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Try loading the conversation again' })).toBeVisible();
+    await scan(page, testInfo, 'history failed to load');
+  });
+
 });
