@@ -17,7 +17,7 @@ afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimer
 
 it.each(['turn.completed', 'turn.failed', 'turn.cancelled'])('removes the indicator on %s', (kind) => {
   vi.stubGlobal('EventSource', Stream);
-  render(<ProjectWorkspace initialProject={{ id: 'p1', title: 'Test', ownerId: 'u1', avenue: 'scorm', targetCourse: null, sessionId: null, createdAt: 1, updatedAt: 1 }} />);
+  render(<ProjectWorkspace initialProject={{ id: 'p1', title: 'Test', ownerId: 'u1', avenue: 'scorm', sessionId: null, createdAt: 1, updatedAt: 1 }} />);
   const stream = Stream.instances.at(-1)!;
   act(() => {
     stream.dispatchEvent(new Event('open'));

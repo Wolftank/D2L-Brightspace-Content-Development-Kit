@@ -40,8 +40,8 @@ import { toolCategory } from './progress.js';
 
 /**
  * Built-in file-editing tools that `.claude/settings.json` allows inside the
- * workspace's `out/`. Confirmed 2026-09-15 (docs/drivers.md, "Permissions,
- * confirmed"): `dontAsk` does not honor these from settings alone — the
+ * workspace's `out/`. Under `dontAsk` these are not honored from settings
+ * alone (docs/drivers.md, "Permissions"): the
  * identical scoped pattern must also be listed in `options.allowedTools`,
  * so `MUTATING_TOOL_RULES` is mirrored into both places. `Read` is not
  * included here: it auto-approves from settings.json alone.
@@ -417,7 +417,7 @@ function interrupt(stream: Query, controller: AbortController, ended: Promise<un
   stream.interrupt().catch(() => controller.abort());
 }
 
-/** Confirmed 2026-09-15 (docs/drivers.md, "Cancellation"): an aborted query
+/** An aborted query (docs/drivers.md, "Stopping a turn")
  *  throws a plain `Error('Operation aborted')`, not a DOMException. Checking
  *  `signal.aborted` alongside the message covers a race between the two. */
 function isAbortedError(err: unknown, signal: AbortSignal): boolean {
@@ -748,7 +748,7 @@ function createClaudeSession(req: SessionRequest): AgentSession {
     },
 
     async close(): Promise<void> {
-      // No-op in V1: each turn opens its own query(), so there is no
+      // No-op: each turn opens its own query(), so there is no
       // long-lived process for this session to release.
     },
   };

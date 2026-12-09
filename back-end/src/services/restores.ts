@@ -6,7 +6,6 @@ import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
 import type { BuildService } from './builds.js';
 import type { ProjectClaims } from './claims.js';
-import { toApi } from './projects.js';
 import type { WorkspaceService } from './workspaces.js';
 
 export interface RestoreServiceDeps {
@@ -52,7 +51,7 @@ export function createRestoreService(deps: RestoreServiceDeps): RestoreService {
         if (deps.projects.getById(projectId)?.avenue !== restored.avenue) {
           const project = deps.projects.setAvenue(projectId, restored.avenue);
           if (!project) throw new NotFound();
-          deps.events.append({ projectId, kind: 'project.updated', payload: { project: toApi(project) } });
+          deps.events.append({ projectId, kind: 'project.updated', payload: { project } });
         }
         log.info({ projectId, restoredFromVersion: restored.version, avenue: restored.avenue }, 'Build version restored');
         return await deps.builds.create(projectId, { restoredFromVersion: restored.version, suggestions: restored.suggestions });

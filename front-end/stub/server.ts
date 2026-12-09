@@ -385,7 +385,6 @@ function createProject(body: unknown): CreateProjectResponse {
     ownerId: user.id,
     title: input.title.trim(),
     avenue: input.avenue ?? null,
-    targetCourse: null,
     sessionId: null,
     createdAt: now,
     updatedAt: now,
@@ -614,7 +613,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 
   if (resource === 'me' && method === 'GET' && !id) {
     const signedOut = (req.headers.cookie ?? '').includes(SIGNED_OUT_COOKIE + '=1');
-    const body: MeResponse = { user, mode: 'local', agent: { name: 'stub', ok: !signedOut } };
+    const body: MeResponse = { user, agent: { name: 'stub', ok: !signedOut } };
     return sendJson(res, 200, body);
   }
 
@@ -669,7 +668,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!sub) {
       const entry = builds.get(id);
       if (!entry) throw new HttpError('build_not_found');
-      const body: BuildResponse = { build: entry.build, deployments: [] };
+      const body: BuildResponse = { build: entry.build };
       return sendJson(res, 200, body);
     }
   }

@@ -82,7 +82,7 @@ describe('project service', () => {
       const project = await service.create('owner-1', { title: 'Cell division practice', avenue: 'scorm' });
 
       expect(steps).toEqual([`workspace ${project.id}`, 'row']);
-      expect(project).toMatchObject({ ownerId: 'owner-1', title: 'Cell division practice', avenue: 'scorm', targetCourse: null });
+      expect(project).toMatchObject({ ownerId: 'owner-1', title: 'Cell division practice', avenue: 'scorm' });
     });
 
     it('stores nothing and removes the workspace when provisioning fails', async () => {
@@ -199,7 +199,7 @@ describe('project service', () => {
 
       const renamed = service.rename('owner-1', project.id, 'Cell division');
 
-      expect(renamed).toMatchObject({ id: project.id, title: 'Cell division', avenue: 'scorm', targetCourse: null });
+      expect(renamed).toMatchObject({ id: project.id, title: 'Cell division', avenue: 'scorm' });
       expect(deps.projects.setTitle).toHaveBeenCalledWith(project.id, 'Cell division');
       expect(deps.events.append).toHaveBeenCalledWith({ projectId: project.id, kind: 'project.updated', payload: { project: renamed } });
     });

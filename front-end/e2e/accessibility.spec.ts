@@ -37,7 +37,7 @@ async function readyBuild(page: Page) {
 
 /** Answers the project list with two saved projects, and a rename with `renameStatus`. */
 async function routeProjects(page: Page, renameStatus = 200) {
-  const project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', targetCourse: null, sessionId: null, createdAt: 1, updatedAt: 1793500000000 };
+  const project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', sessionId: null, createdAt: 1, updatedAt: 1793500000000 };
   await page.route('**/api/projects', (route) => route.fulfill({ json: { items: [
     { project, latestBuild: { id: 'b1', version: 2, status: 'ready', createdAt: 2 } },
     { project: { ...project, id: 'p2', title: 'Earlier activity', avenue: null, updatedAt: 1793400000000 }, latestBuild: null },

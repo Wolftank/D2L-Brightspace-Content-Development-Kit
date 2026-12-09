@@ -5,7 +5,6 @@ import { NotFound, TurnActive } from '../errors.js';
 import { log } from '../log.js';
 import type { EventService } from '../pipeline/events.js';
 import type { ProjectClaims } from './claims.js';
-import { toApi } from './projects.js';
 import type { WorkspaceService } from './workspaces.js';
 
 export interface AvenueServiceDeps {
@@ -39,14 +38,14 @@ export function createAvenueService(deps: AvenueServiceDeps): AvenueService {
   async function set(projectId: string, avenue: BuildableAvenue): Promise<ApiProject> {
     const project = deps.projects.getById(projectId);
     if (!project) throw new NotFound();
-    if (project.avenue === avenue) return toApi(project);
+    if (project.avenue === avenue) return project;
 
     await deps.workspaces.startOutput(projectId, avenue);
     const updated = deps.projects.setAvenue(projectId, avenue);
     if (!updated) throw new NotFound();
     log.info({ projectId, avenue, previousAvenue: project.avenue }, 'Project avenue set');
-    deps.events.append({ projectId, kind: 'project.updated', payload: { project: toApi(updated) } });
-    return toApi(updated);
+    deps.events.append({ projectId, kind: 'project.updated', payload: { project: updated } });
+    return updated;
   }
 
   return {
