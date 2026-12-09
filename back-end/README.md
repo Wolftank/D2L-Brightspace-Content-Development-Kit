@@ -1,6 +1,6 @@
 # back-end
 
-The back end (`src/`): runs turns with the agent, runs the QA gate against `kit/`, creates builds, deploys to D2L, and translates findings into plain language for the front end.
+The back end (`src/`): runs turns with the agent, runs the QA gate against `kit/`, creates builds, and translates findings into plain language for the front end.
 
 `kit/` is the actual D2L Content Development Kit — the skills, QA/lint gate, and probes carried over from the internship prototype. It's hardened and extended in place as part of this project, not treated as a frozen reference copy. It stays plain CommonJS JavaScript (its own `kit/package.json` sets `"type": "commonjs"`) and is not part of the TypeScript toolchain below.
 
@@ -117,7 +117,7 @@ The folder stays small. A new file starts each day and whenever the current one 
 - `server.ts` — wires the real dependencies (`buildDeps`) and starts `createApp(deps)` listening on `127.0.0.1`
 - `app.ts` — `createApp(deps)`: the Express app, without listening
 - `deps.ts` — the `Deps` type: one field per service, repository, and driver the app needs
-- `identity.ts` — the auth middleware; sets `req.user` to the local-mode stub user
+- `identity.ts` — the auth middleware; sets `req.user` to the app's single user
 - `errors.ts` — the error classes and the error-handling middleware, mapping to the `{ error: { code, message, nextStep, details?, requestId? } }` envelope
 - `log.ts` — the back end's logger, `log`; `log-file.ts` sends it to the rotating log file and the terminal, and deletes expired files ([Logs](#logs))
 - `request-log.ts` — gives each request its ID and `X-Request-Id`, and logs each response
@@ -128,6 +128,5 @@ The folder stays small. A new file starts each day and whenever the current one 
 - `services/` — the project, turn, message, file, workspace, and build services the routes and the pipeline call, and the project claims that keep work on one project from overlapping
 - `agent/` — the `AgentDriver` interface, the Claude driver, and `createAgentDriver`, which builds the driver `AGENT_DRIVER` names
 - `pipeline/` — the runner and the session service, emitting events to the event stream
-- `deploy/` — the D2L API client; see its own README for why this is the piece most likely to need real design work
 
 Wiring lives in one `createApp(deps)` function; `server.ts` calls it with real dependencies, tests call it with fakes. Full design in [`../docs/architecture.md`](../docs/architecture.md).

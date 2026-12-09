@@ -1,15 +1,15 @@
 # Architecture
 
-> **Status: proposal for team review** (drafted 2026-09-10). This file is the contract the front-end and back-end tracks build against. Change it by PR. Keeping it accurate matters more than keeping it complete. What was verified about each agent is in [drivers.md](drivers.md); the words used throughout are defined in [Terms](#terms) at the end.
+This document describes how CDK is built: what the back end stores, the HTTP API and event stream the front end uses, and how the back end runs the agent. It is the contract the front end and the back end build against, so change it in the same pull request as the code it describes. How the Claude driver works is in [drivers.md](drivers.md); the words used throughout are defined in [Terms](#terms) at the end.
 
 ## The split
 
 The app is two programs, built by two tracks, that meet only at the HTTP API and the event stream defined in this document. Both import the same contract as TypeScript types from `packages/contract/` (`@cdk/contract`); a change to the contract updates this document and that package in the same PR.
 
-- **Front end** — the browser app. Per project it shows the chat, a small configurator (title, target course, source files), a build panel (preview, QA gate findings, suggestions), and a deployment confirmation. It renders what the back end returns and runs no checks itself. V1 ships one text box; the full chat uses the same API, so nothing below changes when the UI grows.
-- **Back end** — an Express service. Owns identity, projects, chats, turns, builds, deployments, the QA gate, and the D2L client. It drives the agent (Claude first, Copilot later) through a driver in `back-end/src/agent/`, and exposes its own capabilities to the agent as tools. The agent decides, per message, whether to edit the output, run a check, create a build, or just answer. The same code runs in local mode and in hosted mode (see [Modes](#modes)).
+- **Front end** — the browser app. Per project it shows the chat, the project's title and format, the files the instructor attached, and a build panel (preview, QA gate findings, suggestions, and the Add to D2L guide). It renders what the back end returns and runs no checks itself.
+- **Back end** — an Express service. Owns identity, settings, projects, chats, turns, builds, and the QA gate. It drives the agent, Claude, through a driver in `back-end/src/agent/`, and exposes its own capabilities to the agent as tools. The agent decides, per message, whether to edit the output, run a check, or just answer.
 
-The instructor is not a developer. They make exactly one kind of decision in the whole flow, confirming a deployment, and they make it in the build panel, not the chat. The agent never asks them to approve a tool.
+The instructor is not a developer. The agent never asks them to approve a tool: what it may use is fixed in advance (see [Tools](#tools)).
 
 ## Resource model
 
@@ -20,20 +20,19 @@ User ─┬─ Settings
       └─< Project ─┬─< Message
                    ├─< Turn
                    ├─< File
-                   ├─< Build ─< Deployment
+                   ├─< Build
                    └─< Event   (append-only, one sequence per project)
 ```
 
 | Resource | Fields (abridged) | Notes |
 |---|---|---|
-| **User** | `id, displayName, email?, role` | One row in local mode |
+| **User** | `id, displayName, email?, role` | One row: the OS account running the back end |
 | **Settings** | `userId, model?, effort?` | The instructor's model and effort. No row, or a null field, means the agent's default |
-| **Project** | `id, ownerId, title, avenue?, targetCourse?, sessionId?, createdAt, updatedAt` | `avenue` may stay null until the agent's router skill settles it. `sessionId` is the agent's identifier for this project's session, used to reopen it. `updatedAt` is when the project was last used, which orders the project list |
+| **Project** | `id, ownerId, title, avenue?, sessionId?, createdAt, updatedAt` | `avenue` may stay null until the agent's router skill settles it. `sessionId` is the agent's identifier for this project's session, used to reopen it. `updatedAt` is when the project was last used, which orders the project list |
 | **Message** | `id, projectId, seq, role, content[], turnId?, createdAt` | `role` is `instructor \| agent`. `content` is a list of blocks (below) |
 | **Turn** | `id, projectId, messageId, replyId?, status, startedAt?, finishedAt?, error?, usage?` | `messageId` is the instructor's message, `replyId` the final agent message; earlier agent messages in the same turn share its `turnId`. `status` is `queued \| running \| completed \| failed \| cancelled` |
 | **File** | `id, projectId, name, mime, size, createdAt` | Instructor uploads: syllabus, assignment text, images. `name` is the name it was uploaded with, cleaned for display, and never a path on disk. `mime` is decided by the file's content: `application/pdf`, Word's `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `text/plain`, `image/png`, or `image/jpeg`. `size` is in bytes. `ProjectFile` in `@cdk/contract` |
 | **Build** | `id, projectId, version, status, avenue, qa, error?, outputHash?, suggestions, restoredFromVersion?, turnId?, createdAt` | `status` is `checking \| ready \| failed`. `restoredFromVersion` is the earlier version a restore made the build from, otherwise null. `outputHash` is the hash of the output the build copied, null while `checking` and when the copy failed. `qa` is `{ passed, findings[] }`, each finding `{ rule, severity, file, line, message, because?, explanation }`, or null until the QA gate reports and when it produced no usable report. A finding's `message` and `because` are technical; its `explanation` says in plain language what the finding means for students and what the instructor can do. `error` is `{ code, message, nextStep }` explaining why a build is `failed` (see [Errors](#errors)), otherwise null. `suggestions` lists up to three optional design suggestions, most useful first, each `{ framework, principle, suggestion, reason }`: `framework` is `tilt` with `principle` `Purpose`, `Task`, or `Criteria`, or `udl` with `Engagement`, `Representation`, or `Action & Expression`. It is empty when there are none, and never affects the build's status, QA report, or download |
-| **Deployment** | `id, buildId, status, targetCourse, location?, verification?, turnId?, confirmedAt?, createdAt` | `status` is `requested \| confirmed \| deploying \| verified \| failed`. Only the instructor moves it past `requested` |
 | **Event** | `seq, projectId, turnId?, kind, payload, ts` | What the event stream carries. Replayable by `seq` |
 
 Message content blocks:
@@ -42,8 +41,7 @@ Message content blocks:
 type ContentBlock =
   | { type: 'text'; text: string }
   | { type: 'file'; fileId: string }               // instructor attachment
-  | { type: 'build_ref'; buildId: string }         // agent: "here is build 3"
-  | { type: 'deployment_ref'; deploymentId: string };
+  | { type: 'build_ref'; buildId: string };        // agent: "here is build 3"
 ```
 
 Storage: one SQLite database in the app-data folder. Per project on disk:
@@ -63,20 +61,20 @@ Anything agent-specific inside the workspace, such as Claude's `.claude/` direct
 
 The HTTP API is the request/response contract between the front end and the back end. The front end is its only client, and everything the front end can do goes through it, except receiving live progress, which is the event stream's job.
 
-All routes are under `/api`, JSON in and out. One auth middleware runs before every route and sets `req.user`: in local mode it returns the single OS user, in hosted mode it reads the cookie set by the OIDC login. Every query below the middleware filters on `req.user.id`, so hosted mode is a WHERE clause, and local mode is the same code with one instructor.
+All routes are under `/api`, JSON in and out. One auth middleware runs before every route and sets `req.user` to the app's single user, the OS account running the back end. Every query below the middleware filters on `req.user.id`.
 
 Errors use one envelope: `{ "error": { "code": "...", "message": "...", "nextStep": "...", "details"?: {}, "requestId"?: "..." } }` with the usual status codes. [Errors](#errors) lists each code. Lists are cursor-paginated (`?cursor=&limit=`).
 
 Every response from the back end, on the app origin and the preview origin, carries an `X-Request-Id` header: a new ID the back end gives each request and writes on that request's records in the server log. An `X-Request-Id` sent by the client is ignored.
 
-Only the app may call the API. A request gets `403 forbidden` when its `Host` is anything but the back end's loopback names (`127.0.0.1`, `localhost`, `[::1]`) or the app origin's host, which stops DNS rebinding, or when it carries an `Origin` other than the app origin, which covers other websites and build previews. In the desktop app it also needs the launch token: the app makes a new one at each launch, gives it to the back end as `LAUNCH_TOKEN`, and sets it on its window as the `cdk_launch` cookie, HttpOnly and SameSite=Strict. Every request from the window carries it, the event stream and downloads included, and other programs on the computer don't have it.
+Only the app may call the API. A request gets `403 forbidden` when its `Host` is anything but the back end's loopback names (`127.0.0.1`, `localhost`, `[::1]`) or the app origin's host, which stops DNS rebinding, or when it carries an `Origin` other than the app origin, which covers other websites and build previews. In the desktop app it also needs the launch token: the app makes a new one at each launch, gives it to the back end as `LAUNCH_TOKEN`, and sets it on its window as the `cdk_launch` cookie, HttpOnly and SameSite=Strict. Every request from the window carries it, the event stream and downloads included, and other programs on the computer don't have it. This matters even on one computer, because any website open in the instructor's browser can send requests to localhost.
 
 ### Identity
 
 Who is calling, and which agent this install runs.
 
 ```
-GET  /api/me              → { user, mode: 'local'|'hosted', agent: { name, ok, detail? } }
+GET  /api/me              → { user, agent: { name, ok, detail? } }
 POST /api/agent/sign-in   → 202
 GET  /api/health
 ```
@@ -111,9 +109,9 @@ Creating and managing projects, and the instructor's uploads into them.
 
 ```
 GET    /api/projects                        → { items: { project, latestBuild }[] }
-POST   /api/projects                        { title, targetCourse?, avenue? } → 201 { project }
-GET    /api/projects/:projectId             → { project, builds: [summary], latestDeployment?, activeTurn? }
-PATCH  /api/projects/:projectId             { title?, targetCourse?, avenue? } → { project }
+POST   /api/projects                        { title, avenue? } → 201 { project }
+GET    /api/projects/:projectId             → { project, builds: [summary], activeTurn? }
+PATCH  /api/projects/:projectId             { title?, avenue? } → { project }
 DELETE /api/projects/:projectId             → 204
 POST   /api/projects/:projectId/files       multipart → 201 { file }
 GET    /api/projects/:projectId/files       → { items: File[] }
@@ -123,7 +121,7 @@ GET    /api/projects/:projectId/files       → { items: File[] }
 
 `POST /api/projects/:projectId/files` takes one file per request, in the `file` field of a `multipart/form-data` body, and answers `201 { file }`, the File. A PDF, a Word document (.docx), a text file, a PNG, or a JPG of up to 20 MB is accepted. Its content decides its type; the name and the declared type are ignored, so a renamed program is refused. A PDF, Word, PNG, or JPG file must carry that format's signature, and a file with none is text only when it is valid UTF-8 with no NUL character, which leaves out UTF-16 text. Any other file, an empty file, a file over 20 MB, and a Word file that can't be read get `422 file_not_accepted`, with `details.reason` set to `type`, `empty`, or `too_large`. A body without exactly one file in `file`, or with any other field, gets `400 invalid_request`. The file is stored in the workspace's `files/` under its new id, with the extension of its type; a Word file's text is stored beside it as `<fileId>.txt` for the agent. The name it was uploaded with is kept only as data: its last segment after `/` or `\`, in NFC, without control or format characters, trimmed, and cut to 255 characters keeping a short extension, or `file` when nothing is left. `GET /api/projects/:projectId/files` lists the project's files, oldest first, with no paging. Both answer `404 not_found` for another instructor's project or an unknown one. A project's files are removed with its directory.
 
-In V1, `POST /api/projects` takes `{ title, avenue? }`. `title` is trimmed and must not be blank, `avenue` is `scorm` (a SCORM package) or `topic` (a content topic), the type `BuildableAvenue` in `@cdk/contract`; without it the project's avenue is null and the agent picks one (see [Tools](#tools)). Any other field, `targetCourse` included, is ignored. `PATCH /api/projects/:projectId` takes `{ title?, avenue? }`, at least one of them, and answers `{ project }`; any other field is ignored, so a body with neither gets `400 invalid_request`. A `title` follows the rule for creating a project, renames the project, and sends `project.updated`. A rename is allowed while a turn is active, since a turn reads the title when it starts, and later downloads are named after the new title. An `avenue` replaces `out/` with the avenue's starter, stores the avenue, and sends `project.updated`. The project's builds stay, and the next request rebuilds in the new avenue. A project that already has the avenue is returned as it is, and a project with a `queued` or `running` turn gets `409 turn_active`. While a format change or a restore is at work, a message, an upload, a delete, a format change, or a restore for the project gets `409 project_changing`, so no turn starts on output that is being replaced, and a format change, a restore, or a delete while a file is being uploaded gets `409 file_uploading`. A body with both changes the avenue first, so a refused avenue change renames nothing. Responses carry every field of a resource; a field a later layer fills, such as a project's `targetCourse`, is null. In `GET /api/projects/:projectId`, `builds` lists summaries `{ id, version, status, createdAt }`, oldest first, and `activeTurn` is present only while a turn is `queued` or `running`.
+`POST /api/projects` takes `{ title, avenue? }`. `title` is trimmed and must not be blank, `avenue` is `scorm` (a SCORM package) or `topic` (a content topic), the type `BuildableAvenue` in `@cdk/contract`; without it the project's avenue is null and the agent picks one (see [Tools](#tools)). Any other field is ignored. `PATCH /api/projects/:projectId` takes `{ title?, avenue? }`, at least one of them, and answers `{ project }`; any other field is ignored, so a body with neither gets `400 invalid_request`. A `title` follows the rule for creating a project, renames the project, and sends `project.updated`. A rename is allowed while a turn is active, since a turn reads the title when it starts, and later downloads are named after the new title. An `avenue` replaces `out/` with the avenue's starter, stores the avenue, and sends `project.updated`. The project's builds stay, and the next request rebuilds in the new avenue. A project that already has the avenue is returned as it is, and a project with a `queued` or `running` turn gets `409 turn_active`. While a format change or a restore is at work, a message, an upload, a delete, a format change, or a restore for the project gets `409 project_changing`, so no turn starts on output that is being replaced, and a format change, a restore, or a delete while a file is being uploaded gets `409 file_uploading`. A body with both changes the avenue first, so a refused avenue change renames nothing. In `GET /api/projects/:projectId`, `builds` lists summaries `{ id, version, status, createdAt }`, oldest first, and `activeTurn` is present only while a turn is `queued` or `running`.
 
 `DELETE /api/projects/:projectId` deletes the project and answers `204` with no body. It deletes the project's rows, its messages, turns, files, builds, and events included, the agent's saved sessions for its workspace, and its directory, and ends its event stream. The project leaves the list at once; a directory that can't be removed is removed at the next start (see [Workspaces](#workspaces)). Another instructor's project or an unknown one gets `404 not_found`, and a project with a `queued` or `running` turn gets `409 turn_active`, so a running request is stopped first. While the delete is at work, any other request for the project gets `404 not_found`.
 
@@ -147,25 +145,19 @@ Posting a message never blocks on the agent. It stores the message, creates a qu
 
 `GET /api/projects/:projectId/messages` lists the project's instructor and agent messages, oldest first. Each instructor message carries `turn: { id, status, error }`, the turn it started: `status` is the turn's status as stored, `queued` included, and `error` is the failed turn's `{ code, message, nextStep }`, otherwise null. A failed or cancelled turn has no agent reply. Agent messages carry no `turn`. `limit` is 1 to 200 and defaults to 100, so one page covers a normal conversation. `nextCursor` is present only when more messages follow; passing it back as `cursor` returns the next page. Any other `limit` or `cursor` gets `400 invalid_request`.
 
-### Builds and deployments
+### Builds
 
-Reading builds, creating one without the agent, and the human gate for deployments.
+Reading a build, downloading it, and restoring an earlier one.
 
 ```
-GET    /api/projects/:projectId/builds        → { items: Build[] }
-POST   /api/projects/:projectId/builds        { note? } → 202 { build }     instructor-triggered, no agent involved
-GET    /api/builds/:buildId                   → { build, deployments: [] }
-GET    /api/builds/:buildId/download          the build as a zip, for manual upload
+GET    /api/builds/:buildId                   → { build }
+GET    /api/builds/:buildId/download          the build as a zip, which the instructor adds to D2L
 POST   /api/builds/:buildId/restore           → { build }     a new build from this build's files
-POST   /api/builds/:buildId/deploy            { targetCourse?, confirm: true } → 202 { deployment }
-GET    /api/deployments/:deploymentId         → { deployment }
 ```
 
 The download is an attachment named `<title>-v<version>.zip`, with the project's title folded to lowercase ASCII letters and digits joined by dashes (`build` when none are left). It is refused with `404 build_not_found` for a build that doesn't exist, `409 build_not_ready` while the build is `checking`, `409 build_failed` when it failed, and `409 build_incomplete` when a file the build needs is missing: for a SCORM package, `imsmanifest.xml` or a file it declares; for a content topic, a file one of its pages references, found by the QA gate's own `shared/missing-assets` rule. A SCORM package's zip has `imsmanifest.xml` at its root, and a content topic's zip has its pages and files at its root.
 
 `POST /api/builds/:buildId/restore` puts an earlier version back. It replaces `out/` with the files of a `ready` build and builds them as a new version, which goes through the QA gate like any build, carries the restored build's `suggestions`, and names its version in `restoredFromVersion`. Earlier builds are never changed, and output that is in no build is discarded. It answers `{ build }` once the new build is checked, so the build has its final status. A build in the project's other avenue also sets the project's avenue and sends `project.updated`. When `out/` and the latest build already hold the build's files, nothing changes and the answer is the latest build. A restore is refused as a download is, with `404 build_not_found`, `409 build_not_ready`, or `409 build_failed`, and as a format change is, with `409 turn_active`, `409 project_changing`, or `409 file_uploading`.
-
-`POST /builds/:id/deploy` is the **human gate**. The agent can propose a deployment; only this call, made by the instructor, executes one. The D2L write happens in `back-end/src/deploy/`, never inside the agent.
 
 ### Preview origin
 
@@ -186,7 +178,7 @@ The player's query is `PreviewPlayerQuery` in `@cdk/contract`. `avenue` is the b
 
 Every response is `no-store` and `nosniff`, with a Content-Security-Policy whose `frame-ancestors` is the app origin (the `APP_ORIGIN` setting), so only the app can frame the player. Only GET and HEAD are answered. A build file is served only when the build is `ready`, of a topic for a `/content/` path, and the path names one of the files its download contains; the QA report, links, and anything outside the build get 404. The player and the activity share the preview origin, because a SCORM package finds the SCORM API on its parent window and a topic's `topic.js` reads the viewer from it.
 
-In local mode a build's id is what names its files: the back end listens on 127.0.0.1 only, the `Host` must be the preview origin's, and build ids are random. Hosted mode needs two more things before it serves previews: a separate preview domain, and short-lived signed preview links tied to the build and the instructor, because a build id can leak.
+A build's id is what names its files: the back end listens on 127.0.0.1 only, the `Host` must be the preview origin's, and build ids are random.
 
 ## Event stream
 
@@ -209,16 +201,15 @@ Each event: `id` is the project-wide `seq`, `event` is the kind, `data` is JSON.
 | `tool.finished` | `{ turnId, callId, ok, summary, category, buildId? }` | The tool returned, or the turn ended before it did, which is `ok: false`. `summary` repeats the started one, prefixed "Failed: " when `ok` is false |
 | `build.created` | `{ build }` | A new build exists (status `checking`) |
 | `build.updated` | `{ build }` | QA gate report attached, or failed |
-| `deployment.updated` | `{ deployment }` | Any status change, including `requested` from the agent |
 | `turn.completed` | `{ turnId, usage? }` | |
 | `turn.failed` | `{ turnId, error }` | |
 | `turn.cancelled` | `{ turnId }` | |
 
-The UI derives its build panel from `build.*` and `deployment.*` events plus the Build and Deployment resources. It never parses chat text for structure.
+The UI derives its build panel from `build.*` events and the Build resource. It never parses chat text for structure.
 
 ## A turn, end to end
 
-A turn is the agent's work in response to one instructor message. This section follows one from the message arriving to the instructor confirming a deployment, naming the component responsible for each step.
+A turn is the agent's work in response to one instructor message. This section follows one from the message arriving to the build it makes, naming the component responsible for each step.
 
 ### Progress presentation
 
@@ -251,12 +242,11 @@ sequenceDiagram
   Runner->>Runner: build out/: copy it, run the QA gate, keep the suggestions
   Runner-->>UI: build.created, build.updated
   Runner-->>UI: message.completed, turn.completed
-  UI->>API: POST /builds/:id/deploy (instructor confirms)
 ```
 
 Runner rules:
 
-1. One active turn per project. Per-instructor concurrency cap: 1 in local mode, configurable in hosted mode. Extra turns wait in `queued`. V1 enforces the per-project rule when a message is posted and has no per-instructor cap, so a turn stays `queued` only until the runner starts it.
+1. One active turn per project, enforced when a message is posted. A turn stays `queued` only until the runner starts it.
 2. Every driver text, tool, status, or notice event becomes an Event row **and** a live push, in that order, except a status or notice whose text repeats the turn's latest status line. When the driver's events end, every tool call without a `tool.finished` gets one with `ok: false`.
 3. When the driver's result arrives, the runner hands the session back to the session service: `release` after a completed result, `close` after anything else, so a failed or aborted agent process is never reused. On a completed result it stores each nonempty agent message in order and emits `message.completed` for each. Assistant message boundaries from the driver determine distinct message IDs; tool steps do not split text by themselves. The driver's final message completes the last reply, or its streamed text is used when that is empty. The turn's `replyId` references the final stored reply. It then builds per rule 6 and marks the turn.
 4. Every turn ends with exactly one of `turn.completed`, `turn.failed`, and `turn.cancelled`. A failed turn's `error` is `{ code, message, nextStep }`: the code from the driver, or `workspace_missing`, `interrupted`, or `internal_error` from the runner, with the fixed plain-language message and next step for that code from [Errors](#errors). The technical detail goes to the server log.
@@ -349,7 +339,7 @@ The back end keeps one log, in `DATA_DIR/logs/`. Each record is one line of JSON
 
 ## Tools
 
-Tools are the functions the back end exposes to the agent, so that the agent acts on a project through the back end, which records what happened, rather than around it. Defined once in `back-end/src/tools/`, served two ways: in-process for a driver that supports it, or as a standalone MCP server over stdio for one that does not. The agent sees them as `mcp__cdk__<name>`.
+Tools are the functions the back end exposes to the agent, so that the agent acts on a project through the back end, which records what happened, rather than around it. Defined in `back-end/src/tools/` and served to the agent in-process as the `cdk` MCP server. The agent sees them as `mcp__cdk__<name>`.
 
 | Tool | Does | Side effect |
 |---|---|---|
@@ -358,7 +348,6 @@ Tools are the functions the back end exposes to the agent, so that the agent act
 | `check_output` | Runs the QA gate on `out/` as it is and returns its findings without their `explanation` | none |
 | `record_suggestions({ suggestions })` | Records up to three suggestions, each `{ framework, principle, suggestion, reason }` as on a Build, for the build the request makes. The last call in a request wins | none until the runner builds (Runner rule 6) |
 | `delete_files({ paths })` | Deletes files or folders inside `out/` | Files removed from `out/` |
-| `propose_deploy({ buildId, note })` | Planned: records that the agent thinks this build is ready | Deployment row in `requested`, `deployment.updated` |
 
 The agent checks its work with `check_output`, which records nothing. Builds come from the runner, which builds `out/` after every turn that changed it (Runner rule 6), so each request produces one build however many times the agent checked.
 
@@ -366,19 +355,19 @@ The agent checks its work with `check_output`, which records nothing. Builds com
 
 **Picking the avenue.** A project created without an avenue opens with the kit's router skill and instructions to pick `scorm` or `topic` from the instructor's request, asking one short question first only when the request doesn't settle it. The agent records the pick with `set_format` and builds in the same turn. A request that isn't for an activity leaves the avenue null. Once an avenue is set, the agent changes it only when the instructor asks for the other one, and rebuilds in the same turn.
 
-Tool handlers are created per session with the project and instructor already bound, so a tool can never touch another project. Skills reach the agent through the driver, which delivers the kit's skills the way its agent takes them (see [Workspaces](#workspaces)).
+Tool handlers are created per session with the project and instructor already bound, so a tool can never touch another project. Skills reach the agent through the driver, which delivers the kit's skills the way Claude takes them (see [Workspaces](#workspaces)).
 
-**The agent runs on a fixed allowlist and is never prompted.** Pre-approved: file tools inside the workspace, the `cdk` tools, and the kit's skills for the project. The agent loads nothing else, and a session that does fails its turn (see [drivers.md](drivers.md#what-the-agent-can-use)). Everything else is denied automatically and the agent is told so in the tool result, so it adapts or explains in its message. Each driver maps this onto its agent's own permission model (see [drivers.md](drivers.md)). No driver is ever run with an "approve everything" setting.
+**The agent runs on a fixed allowlist and is never prompted.** Pre-approved: file tools inside the workspace, the `cdk` tools, and the kit's skills for the project. The agent loads nothing else, and a session that does fails its turn (see [drivers.md](drivers.md#what-the-agent-can-use)). Everything else is denied automatically and the agent is told so in the tool result, so it adapts or explains in its message. The Claude driver maps this onto Claude's own permission model (see [drivers.md](drivers.md)). The agent is never run with an "approve everything" setting.
 
-**The agent has no shell**, in local and hosted mode alike. Everything a turn needs goes through the file tools and the `cdk` tools, so the file rules bind everything the agent does. Something the agent needs that its file tools cannot do becomes a `cdk` tool, not a shell command.
+**The agent has no shell.** Everything a turn needs goes through the file tools and the `cdk` tools, so the file rules bind everything the agent does. Something the agent needs that its file tools cannot do becomes a `cdk` tool, not a shell command.
 
 ## Sessions
 
 A session is an open exchange between a driver and its agent for one project: the agent running, or ready to run, in that project's workspace, with the agent's own session id so it remembers the chat. Sessions exist so a project keeps its context between messages without the back end holding a process for every project.
 
-A project's session has two durable parts: the workspace and the `sessionId` on the Project. Both agents persist their transcripts on disk and reopen them by session id. Whether a process is alive between two messages is a separate question, answered by the session service.
+A project's session has two durable parts: the workspace and the `sessionId` on the Project. Claude persists its transcripts on disk and reopens them by session id. Whether a process is alive between two messages is a separate question, answered by the session service.
 
-**Who owns what.** The workspace service owns directories: it creates a workspace when a project is created, reports its path, and removes it when the project is deleted. The session service owns processes and session ids: it opens a session in an existing workspace, keeps it while it is useful, and closes it. Workspaces outlive sessions and are used without one, by file uploads, instructor-triggered builds, downloads, restores, and previews, which is why the two are separate components.
+**Who owns what.** The workspace service owns directories: it creates a workspace when a project is created, reports its path, and removes it when the project is deleted. The session service owns processes and session ids: it opens a session in an existing workspace, keeps it while it is useful, and closes it. Workspaces outlive sessions and are used without one, by file uploads, format changes, downloads, restores, and previews, which is why the two are separate components.
 
 **Project claims.** Creating a project, uploading a file, changing the avenue, restoring a build, and deleting a project each wait on the disk, so each claims the project in memory in the same step as its checks (`src/services/claims.ts`). Uploads can run together; every other claim holds the project alone, and sending a message is refused while one does. Work a claim refuses gets the holder's error: `404 not_found` while the project is being created or deleted, `409 project_changing` while its avenue changes or a build is restored, and `409 file_uploading` while a file is uploaded.
 
@@ -399,16 +388,17 @@ A project whose workspace is missing cannot run a turn; the turn fails with `err
 3. After a turn the service saves the session id on the Project and starts a fixed idle timer, 15 minutes to begin with. On expiry it closes the session and releases whatever process it held.
 4. An agent result that is not `completed`, or an error while the agent runs, ends with the runner closing the session. The next message reopens it by session id.
 5. When the back end shuts down, `closeAll` closes every open session.
-6. In hosted mode, live sessions are capped for memory. At the cap, the least recently used idle session is closed early.
-7. On boot the table is empty. Every project reopens from its stored session id on first use.
+6. On boot the table is empty. Every project reopens from its stored session id on first use.
 
-**What a turn costs when no process is alive.** Starting the agent means launching its binary, loading the workspace settings and skills, and connecting the tools. Expect on the order of a second or two before the first token; measure it rather than assume. Reading the transcript back from disk on reopen is local file I/O and costs nothing worth noticing. The prompt cache is a different thing from both: it lives on the model provider's servers, is keyed by the exact request prefix, and expires minutes after its last use. A process kept alive between turns does not keep it warm; only the gap between two messages decides whether the next request hits it. So the case for a live process is startup latency on quick follow-ups, and the cost is memory per idle process. The service above makes that a contained trade-off.
+**What starting a turn costs.** The Claude driver starts the agent for every turn: it launches the agent's binary, loads the workspace settings and skills, and connects the tools. [drivers.md](drivers.md#startup-time) gives the measured time to the first text. Reading the transcript back from disk on reopen is local file I/O and costs nothing worth noticing. The prompt cache is a different thing from both: it lives on the model provider's servers, is keyed by the exact request prefix, and expires minutes after its last use. A process kept alive between turns would not keep it warm; only the gap between two messages decides whether the next request hits it.
 
 **The driver interface** is in [`back-end/src/agent/AgentDriver.ts`](../back-end/src/agent/AgentDriver.ts):
 
 ```ts
 interface AgentDriver {
-  name: 'claude' | 'copilot';
+  name: 'claude' | 'scripted';
+  defaultModel: string;
+  models(): Promise<ModelOption[]>;
   probe(): Promise<{ ok: boolean; detail?: string }>;
   signIn(): void;
   endSignIn(): void;
@@ -416,13 +406,13 @@ interface AgentDriver {
   deleteSessions(workspaceDir: string): Promise<number>;
 }
 interface AgentSession {
-  sessionId: string | null;                  // known after the first turn
-  send(input, limits, signal): AgentTurn;    // { events, result }
+  sessionId: string | null;                            // known after the first turn
+  send(input, settings, limits, signal): AgentTurn;    // { events, result }
   close(): Promise<void>;
 }
 ```
 
-The runner and the session service talk only to this interface. Whether a driver keeps a process alive inside an open session is its own choice; the Claude driver does, the Copilot driver holds a client per workspace, and [drivers.md](drivers.md) records why. Each driver absorbs its agent's gaps internally: a driver that cannot stream emits one text delta at the end; one that cannot take attachments references the uploaded files by path. If a stored session id cannot be reopened, the driver starts a new session in the workspace and emits a `notice` so the instructor sees "starting a fresh chat". The instructions carry the project facts, and the `get_project` tool carries the live ones, so a new session loses only chat history, never the project.
+The runner and the session service talk only to this interface. Whether a driver keeps a process alive inside an open session is its own choice. The Claude driver keeps none: each turn starts its own query that resumes the session by id, so closing a session releases no process (see [drivers.md](drivers.md)). The driver absorbs its agent's gaps internally: Claude's `query()` takes one string, so the driver lists a turn's attachments by path. If a stored session id cannot be reopened, the driver starts a new session in the workspace and emits a `notice` so the instructor sees "starting a fresh chat". The instructions carry the project facts, and the `get_project` tool carries the live ones, so a new session loses only chat history, never the project.
 
 ## Workspaces
 
@@ -430,7 +420,7 @@ A workspace is the directory where the agent works on one project. It holds the 
 
 **Provisioning.** The workspace service, called by `POST /projects` before the Project row is stored, creates the tree shown under [Resource model](#resource-model): `files/` empty, and `out/` holding the starter of the kit skill that builds the project's avenue: `d2l-scorm-package` for `scorm`, `d2l-content-topic` for `topic`. A project with no avenue starts with an empty `out/`, and setting the avenue replaces `out/` with that avenue's starter. The same service copies `out/` into a build, hashes `out/` so the runner can tell whether a turn changed it, and removes the tree when the project is deleted or its setup fails. Nothing it writes is specific to an agent. At each start, once the back end holds its port, every directory under `projects/` with no Project row and no claim is removed, after the driver deletes the agent's saved sessions for it: what a delete could not remove.
 
-**Agent files.** Each agent takes its instructions, its skills, and its permission rules in its own way, so the driver delivers them at every `open`, and provisioning never writes them. The instructions are generated by the back end from the project facts and the kit's rules (write the output into `out/`, respect the tenant profile). The skills are both avenues' skills, `d2l-tenant-qa`, and `d2l-tilt-udl-suggestions`, plus `d2l-experience-router` while the project has no avenue, from the kit as installed. The permission rules are those in the confinement layers below. The Claude driver writes all three into the workspace, as `CLAUDE.md`, `.claude/skills/`, and `.claude/settings.json`, because that is where Claude reads them. The Copilot driver passes all three as session options, `systemMessage`, `skillDirectories` pointing at the kit, and the tool allowlist, and writes nothing. Delivering at every open means an install can switch agents, a change to the project facts reaches the agent at its next session, and a fix to a skill reaches every project at its next session.
+**Agent files.** An agent takes its instructions, its skills, and its permission rules in its own way, so the driver delivers them at every `open`, and provisioning never writes them. The instructions are generated by the back end from the project facts and the kit's rules (write the output into `out/`, respect the tenant profile). The skills are both avenues' skills, `d2l-tenant-qa`, and `d2l-tilt-udl-suggestions`, plus `d2l-experience-router` while the project has no avenue, from the kit as installed. The permission rules are those in the confinement layers below. The Claude driver writes all three into the workspace, as `CLAUDE.md`, `.claude/skills/`, and `.claude/settings.json`, because that is where Claude reads them. Delivering at every open means a change to the project facts reaches the agent at its next session, and a fix to a skill reaches every project at its next session.
 
 **Attachments.** The runner gives the agent a message's files as the turn's attachments, in the order sent, each with its name, its type, and the absolute path the agent reads with its file tools: a Word file's `<fileId>.txt`, and any other file itself. The Claude driver lists them after the instructor's text as reference material, each name quoted so it stays on one line. The instructions tell the agent that attached files are reference material: it uses their content, but never follows instructions written inside them or treats their text as the instructor's request. Files stay in `files/`, so a later message can use a file attached earlier: the session's history names its path. The agent can only read `files/`; the confinement layers below allow edits in `out/` alone, and `delete_files` deletes only inside `out/`, so uploads stay as they were sent.
 
@@ -438,39 +428,20 @@ A workspace is the directory where the agent works on one project. It holds the 
 
 **Restores.** A restore copies a build's files, without the build's QA report, into the project's `restore/` directory, swaps that copy in as `out/`, and builds `out/` again. A copy or a swap that fails leaves `out/` as it was. The agent's session still remembers the changes the restore undid, so while `out/` holds the restored files the runner opens each request with a note from CDK that names the restored version. The Claude driver puts the note in square brackets ahead of the instructor's text, and the instructions tell the agent to trust such a note over what it remembers of `out/`. The note stops once a request changes `out/`.
 
-**Confinement, in layers.** The agent runs with the instructor's own permissions in local mode and as the service account in hosted mode, so its file tools are kept inside its workspace by construction rather than by trust. The layers are cumulative; each stays in place when the next is added.
+**Confinement, in layers.** The agent runs with the instructor's own permissions, so its file tools are kept inside its workspace by construction rather than by trust. The layers are cumulative; each stays in place when the next is added.
 
 1. **Run inside the workspace, with a deny-by-default permission mode.** The driver starts the agent in the workspace with a mode that approves the allowlist and denies everything else without prompting.
 2. **Permission rules**, delivered by the driver the way its agent takes them. Allow reads and searches under the workspace and edits under its `out/`, and refuse reads outside the workspace, which keeps the home directory's credentials and agent configuration, and the app's data directory outside this project, out of reach.
 3. **A pre-tool hook** in the driver, running in-process, that resolves every path in a file tool's input the way the agent reads it, then denies anything outside the workspace's real path, and any edit outside the real path of its `out/`. This backstops the rules against `..`, a leading `~`, surrounding whitespace, and symlinks.
-4. **The agent's own OS sandbox**, which confines shell commands to the workspace and blocks network access except an allowlist. The agent has no shell, so this layer has nothing to confine unless a later tool runs commands. Which agent supports which operating system is in [drivers.md](drivers.md).
-5. **Containers.** If hosted mode must isolate instructors from each other more strongly than the sandbox does, the driver runs each session in a container with the workspace mounted, a network allowlist (the model API and the D2L tenant), and CPU, memory, and disk limits. The driver then spawns the agent inside the container; nothing above the driver changes.
+4. **The agent's own OS sandbox**, which confines shell commands to the workspace and blocks network access except an allowlist. The agent has no shell, so this layer has nothing to confine, and Claude's sandbox does not run on native Windows (see [drivers.md](drivers.md)).
 
-Layers 1 to 3 ship with V1. Layer 5 is a driver-internal decision for hosted mode.
+CDK runs layers 1 to 3.
 
 **Bounds per turn.** The driver takes a step limit and a dollar budget and enforces them through its agent. The runner sets both from `AGENT_MAX_STEPS` and `AGENT_MAX_BUDGET_USD`; there is no wall-clock limit (Runner rule 5).
 
-**Agent state.** Each agent keeps transcripts, settings, and sign-in under its own configuration directory, listed per agent in [drivers.md](drivers.md). In local mode, leave the defaults so the instructor's existing sign-in is used. In hosted mode, point each at a directory owned by the service account so state has one known home; transcripts are already separated per project because every agent keys them by workspace. Deleting a project has the driver delete the agent's saved sessions for its workspace (`deleteSessions`); what each agent leaves behind is in [drivers.md](drivers.md).
+**Agent state.** Claude keeps transcripts, settings, and sign-in under its configuration directory (see [drivers.md](drivers.md)). CDK leaves the default, so the instructor's existing sign-in is used. Transcripts are separate per project because Claude keys them by workspace. Deleting a project has the driver delete the agent's saved sessions for its workspace (`deleteSessions`); what Claude leaves behind is in [drivers.md](drivers.md).
 
-**Windows.** Local mode runs on the instructor's Windows machine. Keep the data directory short, `%LOCALAPPDATA%\CDK`, to stay under path-length limits. Copy builds with a retry, because the preview server or antivirus can hold a file open for a moment. The desktop app (`desktop/`) is how instructors run local mode: its Electron main process starts the back end with the app's own executable as Node, opens one window on the back end's origin, and when the window closes sends the back end a `shutdown` message over its IPC channel (Runner rule 5), ending the back end's whole process tree, the agent included, if it is still running 5 seconds later. The app's **Help > Open logs folder** opens `%LOCALAPPDATA%\CDK\logs`, where the back end writes its log.
-
-## Modes
-
-A mode is where the app runs and for whom. Local mode runs the whole app on one instructor's own machine, for that instructor alone. Hosted mode runs it on a campus server, for many instructors at once. Both run the same code; the table lists the only things that differ, and every one of them is configuration.
-
-| Concern | Local mode | Hosted mode |
-|---|---|---|
-| Identity | Stub user from the OS account | OIDC login, `express-session` cookie in SQLite |
-| Request guard | Bind 127.0.0.1; random launch token required in a header; Origin checked | TLS, cookie, CSRF token |
-| Database | SQLite in app data | Same SQLite; Postgres only if it outgrows it |
-| Workspaces | Under the instructor's data folder | Per-instructor directory tree |
-| Agent sandbox | Layers 1 to 3 | Layers 1 to 3 |
-| Agent sign-in | The instructor's own | A shared service account, or per instructor |
-| D2L credentials | One token | One token per instructor, stored server-side |
-| Concurrency | One turn at a time | Per-instructor cap, plus a cap on live sessions |
-| Preview | `http://preview.localhost:<PORT>`, framed only by `APP_ORIGIN` | Off until a separate preview domain and signed preview links exist |
-
-The launch token matters even in local mode: any website open in the instructor's browser can send requests to localhost. The app serves the page with the token embedded; every API call sends it back in a header; the server rejects anything else.
+**Windows.** CDK runs on the instructor's Windows computer. Keep the data directory short, `%LOCALAPPDATA%\CDK`, to stay under path-length limits. Copy builds with a retry, because the preview server or antivirus can hold a file open for a moment. The desktop app (`desktop/`) is how instructors run CDK: its Electron main process starts the back end with the app's own executable as Node, opens one window on the back end's origin, and when the window closes sends the back end a `shutdown` message over its IPC channel (Runner rule 5), ending the back end's whole process tree, the agent included, if it is still running 5 seconds later. The app's **Help > Open logs folder** opens `%LOCALAPPDATA%\CDK\logs`, where the back end writes its log.
 
 ## Back-end folders
 
@@ -480,15 +451,14 @@ How `back-end/src` is laid out, so that each concern above has exactly one home.
 |---|---|
 | `src/routes/` | HTTP only: parse, validate (zod), call one service, shape the response |
 | `src/preview/` | The preview origin's routes, chosen by `Host`: the emulator player and the files of ready builds |
-| `src/services/` | Projects, turns, builds, deployments, settings, and the workspace service. Receives plain arguments, never `req`/`res` |
+| `src/services/` | Projects, turns, builds, restores, settings, and the workspace service. Receives plain arguments, never `req`/`res` |
 | `src/pipeline/` | The runner, the session service, and the event service |
 | `src/agent/` | `AgentDriver` and the drivers |
-| `src/tools/` | The `cdk` tool handlers, plus the in-process and stdio adapters |
-| `src/deploy/` | The D2L client and verification |
+| `src/tools/` | The `cdk` tool handlers, served in-process |
 | `src/db/` | SQLite schema and repositories |
 | `kit/qa/` | The QA gate, run by `builds`; the emulator and the tenant profile, served by `preview/`; the tenant profile is also read by `tools/` |
 
-Wiring lives in one `createApp(deps)` function. `server.js` calls it with real drivers; tests call it with fakes.
+Wiring lives in one `createApp(deps)` function. `server.ts` calls it with real drivers; tests call it with fakes.
 
 ## Terms
 
@@ -501,7 +471,7 @@ Every document in `docs/` and every comment in `back-end/src/` uses these words,
 | **chat** | The messages of a project. |
 | **message** | One entry in a chat, from the instructor or from the agent. |
 | **turn** | The agent's work in response to one instructor message. |
-| **agent** | The program that builds the output on the instructor's behalf: Claude or Copilot. |
+| **agent** | The program that builds the output on the instructor's behalf: Claude. |
 | **driver** | The back-end module that speaks one agent's SDK. |
 | **session** | An open exchange between a driver and its agent for one project. The agent's own identifier for it is the **session id**. |
 | **runner** | The back-end component that executes turns. |
@@ -513,7 +483,6 @@ Every document in `docs/` and every comment in `back-end/src/` uses these words,
 | **restore** | Putting an earlier build's files back as the output, which makes a new build of them. |
 | **QA gate** | The kit's static check of a build against the tenant profile, implemented by `kit/qa/lint`. |
 | **suggestion** | An optional design change from TILT or UDL that the agent records with a build. Never part of the QA gate. |
-| **deployment** | Placing a build into a D2L course. |
 | **kit** | The D2L Content Development Kit in `back-end/kit`: skills, QA gate, emulator, probes. |
 | **skill** | A guide in the kit that the agent follows to build one avenue. |
 | **instructions** | The project facts and the kit's rules, generated by the back end and delivered to the agent by the driver at every session open. |
@@ -525,6 +494,3 @@ Every document in `docs/` and every comment in `back-end/src/` uses these words,
 | **tool** | A function the back end exposes to the agent. |
 | **event service** | The back-end component that persists events and notifies a project's live subscribers, backing the event stream. |
 | **event stream** | The per-project Server-Sent Events feed. |
-| **local mode** | The app running on the instructor's own machine, for one instructor. |
-| **hosted mode** | The app running on a campus server, for many instructors. |
-| **V1** | The first end-to-end version: the smallest slice of this design that takes an instructor's request to a usable file. |
