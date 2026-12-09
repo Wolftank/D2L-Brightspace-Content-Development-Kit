@@ -2,12 +2,13 @@
 
 This document describes how CDK is built: what the back end stores, the HTTP API and event stream the front end uses, and how the back end runs the agent. It is the contract the front end and the back end build against, so change it in the same pull request as the code it describes. How the Claude driver works is in [drivers.md](drivers.md); the words used throughout are defined in [Terms](#terms) at the end.
 
-## The split
+## How CDK fits together
 
-The app is two programs, built by two tracks, that meet only at the HTTP API and the event stream defined in this document. Both import the same contract as TypeScript types from `packages/contract/` (`@cdk/contract`); a change to the contract updates this document and that package in the same PR.
+CDK is three programs on the instructor's computer. The front end and the back end meet only at the HTTP API and the event stream defined in this document. Both import the same contract as TypeScript types from `packages/contract/` (`@cdk/contract`), so a change to the contract updates this document and that package in the same pull request.
 
-- **Front end** — the browser app. Per project it shows the chat, the project's title and format, the files the instructor attached, and a build panel (preview, QA gate findings, suggestions, and the Add to D2L guide). It renders what the back end returns and runs no checks itself.
-- **Back end** — an Express service. Owns identity, settings, projects, chats, turns, builds, and the QA gate. It drives the agent, Claude, through a driver in `back-end/src/agent/`, and exposes its own capabilities to the agent as tools. The agent decides, per message, whether to edit the output, run a check, or just answer.
+- **Front end** (`front-end/`) — the React app. Per project it shows the chat, the project's title and format, the files the instructor attached, and a build panel (preview, QA gate findings, suggestions, and the Add to D2L guide). It renders what the back end returns and runs no checks itself.
+- **Back end** (`back-end/`) — an Express service. Owns identity, settings, projects, chats, turns, builds, and the QA gate. Its folders are listed in the [back-end README](../back-end/README.md#how-it-is-organized). It drives the agent, Claude, through a driver in `back-end/src/agent/`, and exposes its own capabilities to the agent as tools. The agent decides, per message, whether to edit the output, run a check, or just answer.
+- **Desktop app** (`desktop/`) — the Windows app. It starts the back end, opens one window on it, and stops the back end when the window closes ([desktop README](../desktop/README.md)).
 
 The instructor is not a developer. The agent never asks them to approve a tool: what it may use is fixed in advance (see [Tools](#tools)).
 
@@ -211,13 +212,6 @@ The UI derives its build panel from `build.*` events and the Build resource. It 
 
 A turn is the agent's work in response to one instructor message. This section follows one from the message arriving to the build it makes, naming the component responsible for each step.
 
-### Progress presentation
-
-Progress events carry a `category`: `thinking`, `reading`, `searching`, `writing`, `checking`, `building`, or `other`. Tool events exclude `thinking`; the driver classifies them from tool identity and structured input, and the runner preserves the category on completion. The UI never classifies display text. The default feed summarizes consecutive file edits as "Updating the activity", hides reading and searching, and retains checking, building, other activity, terminal summaries, and failed calls. Raw filenames appear in details. CDK `check_output` and `record_suggestions` calls carry the checking category. Show details reveals all non-thinking steps, including after a turn finishes.
-
-Thinking updates only the current-step indicator. It is never added to the progress list, including during replay or after a reload. The end of a thinking block, tool activity, and streamed replies replace it. A reply resets status deduplication so a later thinking phase can start with the same status text.
-
-
 ```mermaid
 sequenceDiagram
   participant UI
@@ -255,6 +249,12 @@ Runner rules:
 7. On boot, once the back end holds its port and before it handles a request, every turn still `queued` or `running` becomes `failed` with `error.code = 'interrupted'`. Its message and the workspace output are kept, and the UI offers to resend. Every build still `checking` becomes `failed` with the same code. A back end that shut down (rule 5) leaves none.
 
 Not every message produces a build. A question gets an answer. A request to change a colour edits the output and produces a new build. The agent's clarifying questions are ordinary messages; the next instructor message continues the chat.
+
+### How progress is shown
+
+Progress events carry a `category`: `thinking`, `reading`, `searching`, `writing`, `checking`, `building`, or `other`. Tool events exclude `thinking`; the driver classifies them from tool identity and structured input, and the runner preserves the category on completion. The UI never classifies display text. The default feed summarizes consecutive file edits as "Updating the activity", hides reading and searching, and retains checking, building, other activity, terminal summaries, and failed calls. Raw filenames appear in details. CDK `check_output` and `record_suggestions` calls carry the checking category. Show details reveals all non-thinking steps, including after a turn finishes.
+
+Thinking updates only the current-step indicator. It is never added to the progress list, including during replay or after a reload. The end of a thinking block, tool activity, and streamed replies replace it. A reply resets status deduplication so a later thinking phase can start with the same status text.
 
 ## Errors
 
@@ -326,16 +326,7 @@ A failed build's `error`. A build that fails its QA check also carries the findi
 
 ## Logs
 
-The back end keeps one log, in `DATA_DIR/logs/`. Each record is one line of JSON, and records about the same request, turn, or build share its ID, so the technical detail behind an instructor's error can be traced:
-
-- A request's records carry its `reqId`, the ID sent back in `X-Request-Id`. A 500's body repeats it as `requestId` ([API errors](#api-errors)).
-- Sending a message logs `Turn queued` with the `reqId`, the `projectId`, and the `turnId`. The runner's records for that turn carry `projectId` and `turnId`, and a failed turn's record holds the technical detail that `message` leaves out.
-- The build service's records carry `projectId`, `turnId`, and `buildId`: the build's creation, its QA result, and the detail of a failed copy or QA gate run.
-- What the agent process writes to standard error, and a failing `cdk` tool, are logged at `warn` and `error`.
-- A delete logs `Project deleted` with the `reqId`, the `projectId`, and `agentSessions`, the number of the agent's saved sessions deleted, never the title. Startup logs `Leftover project folder removed` with the `projectId` for each directory a delete left behind.
-- An upload logs `File uploaded` with the `reqId`, the `projectId`, the `fileId`, its type, and its size, or `File not accepted` with the reason and the size. A file over 20 MB is refused before it is read, so only its request's record shows it.
-
-`LOG_LEVEL` sets the least severe level written, `info` by default. The instructor's messages, the names of their files, and the agent's replies are logged only at `debug`. No request header is logged, and the startup record lists the settings field by field, leaving out the launch token, so no key, token, or cookie reaches the log. A new file starts each day and at 10 MB, each rotation keeps 13 older files, and files older than 14 days are deleted. The desktop app's **Help > Open logs folder** opens the folder; the back end reports it to the app at startup. The back-end README's Logs section lists every record and explains the choice of pino.
+The back end keeps one log, in `DATA_DIR/logs/`, one JSON record per line. Records about the same request, turn, or build share its ID (`reqId`, `projectId`, `turnId`, `buildId`), so the technical detail behind an error an instructor sees can be traced from the request that reported it. The instructor's messages, file names, and the agent's replies are logged only at `debug`, and no key, token, or cookie is logged. [The back-end README](../back-end/README.md#logs) lists every record, what never reaches the log, and how the files rotate.
 
 ## Tools
 
@@ -441,37 +432,21 @@ CDK runs layers 1 to 3.
 
 **Agent state.** Claude keeps transcripts, settings, and sign-in under its configuration directory (see [drivers.md](drivers.md)). CDK leaves the default, so the instructor's existing sign-in is used. Transcripts are separate per project because Claude keys them by workspace. Deleting a project has the driver delete the agent's saved sessions for its workspace (`deleteSessions`); what Claude leaves behind is in [drivers.md](drivers.md).
 
-**Windows.** CDK runs on the instructor's Windows computer. Keep the data directory short, `%LOCALAPPDATA%\CDK`, to stay under path-length limits. Copy builds with a retry, because the preview server or antivirus can hold a file open for a moment. The desktop app (`desktop/`) is how instructors run CDK: its Electron main process starts the back end with the app's own executable as Node, opens one window on the back end's origin, and when the window closes sends the back end a `shutdown` message over its IPC channel (Runner rule 5), ending the back end's whole process tree, the agent included, if it is still running 5 seconds later. The app's **Help > Open logs folder** opens `%LOCALAPPDATA%\CDK\logs`, where the back end writes its log.
-
-## Back-end folders
-
-How `back-end/src` is laid out, so that each concern above has exactly one home.
-
-| Folder | Role |
-|---|---|
-| `src/routes/` | HTTP only: parse, validate (zod), call one service, shape the response |
-| `src/preview/` | The preview origin's routes, chosen by `Host`: the emulator player and the files of ready builds |
-| `src/services/` | Projects, turns, builds, restores, settings, and the workspace service. Receives plain arguments, never `req`/`res` |
-| `src/pipeline/` | The runner, the session service, and the event service |
-| `src/agent/` | `AgentDriver` and the drivers |
-| `src/tools/` | The `cdk` tool handlers, served in-process |
-| `src/db/` | SQLite schema and repositories |
-| `kit/qa/` | The QA gate, run by `builds`; the emulator and the tenant profile, served by `preview/`; the tenant profile is also read by `tools/` |
-
-Wiring lives in one `createApp(deps)` function. `server.ts` calls it with real drivers; tests call it with fakes.
+**Windows.** CDK runs on the instructor's Windows computer. The data directory is short, `%LOCALAPPDATA%\CDK`, to stay under path-length limits. Builds are copied with a retry, because the preview server or antivirus can hold a file open for a moment. When the desktop app's window closes, the app sends the back end a `shutdown` message (Runner rule 5), and ends the back end's whole process tree, the agent included, if it is still running 5 seconds later ([desktop README](../desktop/README.md#how-it-runs)).
 
 ## Terms
 
-Every document in `docs/` and every comment in `back-end/src/` uses these words, and no synonyms for them.
+Every doc in this repository and every comment in `back-end/src/` uses these words, and no synonyms for them. Where the app shows the instructor a different word, the meaning says so.
 
 | Term | Meaning |
 |---|---|
 | **instructor** | The person using the app. Stored as a **User**. |
+| **desktop app** | The installed Windows app, built from `desktop/`, which starts the back end and opens the CDK window. |
 | **project** | One piece of course content and its chat, owned by one instructor. |
 | **chat** | The messages of a project. |
 | **message** | One entry in a chat, from the instructor or from the agent. |
-| **turn** | The agent's work in response to one instructor message. |
-| **agent** | The program that builds the output on the instructor's behalf: Claude. |
+| **turn** | The agent's work in response to one instructor message. Shown to the instructor as a **request**. |
+| **agent** | The program that builds the output on the instructor's behalf: Claude. In development and tests, the **scripted agent** stands in for it with fixed turns. |
 | **driver** | The back-end module that speaks one agent's SDK. |
 | **session** | An open exchange between a driver and its agent for one project. The agent's own identifier for it is the **session id**. |
 | **runner** | The back-end component that executes turns. |
@@ -479,18 +454,25 @@ Every document in `docs/` and every comment in `back-end/src/` uses these words,
 | **workspace** | The project's directory, where the agent works. |
 | **workspace service** | The back-end component that creates, locates, and removes workspaces. |
 | **output** | The contents of `out/` in the workspace: the course content the project produces. |
-| **build** | An immutable copy of the output that has been through the QA gate. |
+| **build** | An immutable copy of the output that has been through the QA gate. Shown to the instructor as a **version**, numbered from 1 in each project. |
 | **restore** | Putting an earlier build's files back as the output, which makes a new build of them. |
-| **QA gate** | The kit's static check of a build against the tenant profile, implemented by `kit/qa/lint`. |
+| **QA gate** | The kit's static check of a build against the tenant profile, implemented by `kit/qa/lint`. Shown to the instructor as the **QA check**. |
 | **suggestion** | An optional design change from TILT or UDL that the agent records with a build. Never part of the QA gate. |
 | **kit** | The D2L Content Development Kit in `back-end/kit`: skills, QA gate, emulator, probes. |
 | **skill** | A guide in the kit that the agent follows to build one avenue. |
 | **instructions** | The project facts and the kit's rules, generated by the back end and delivered to the agent by the driver at every session open. |
-| **avenue** | One of the ways content can live in D2L: `topic`, `scorm`, `widget`, `external`. |
+| **avenue** | One of the ways content can live in D2L: `topic`, `scorm`, `widget`, `external`. CDK builds `topic` and `scorm`. Shown to the instructor as the **format**. |
+| **starter** | The files a new avenue's `out/` begins with, from the kit skill that builds that avenue. |
+| **project claim** | A project held in memory by work that waits on the disk, such as an upload or a delete, so overlapping work on the project is refused. |
+| **settings** | The instructor's chosen model and effort, which each of their turns runs on. |
+| **upload** | Attaching a file to a project. Stored as a **File**. |
+| **adding to D2L** | The instructor putting a build's download into a D2L course by hand, as the app's Add to D2L guide describes. CDK never writes to D2L itself. |
 | **emulator** | The kit's local reproduction of the tenant's D2L behavior. |
 | **preview** | A build rendered through the emulator. |
-| **preview origin** | The origin previews are served from, separate from the app origin: `http://preview.localhost:<PORT>` locally. |
+| **preview origin** | The origin previews are served from, separate from the app origin: `http://preview.localhost:<PORT>`. |
 | **app origin** | The origin the app is opened at, set by `APP_ORIGIN`; the only origin allowed to frame the preview. |
+| **launch token** | A secret the desktop app makes at each launch, which every API request must carry, so other programs on the computer can't call the back end. |
+| **stub** | The front end's fake back end, `front-end/stub/server.ts`, with scripted replies, for development and browser tests. |
 | **tool** | A function the back end exposes to the agent. |
 | **event service** | The back-end component that persists events and notifies a project's live subscribers, backing the event stream. |
 | **event stream** | The per-project Server-Sent Events feed. |

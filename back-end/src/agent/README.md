@@ -1,8 +1,8 @@
 # back-end/src/agent
 
-The `AgentDriver` interface, the Claude driver (`createClaudeAgentDriver` in [`claude.ts`](claude.ts)), and `createAgentDriver` in [`drivers.ts`](drivers.ts), which builds the driver the `AGENT_DRIVER` setting names. A new driver is added to `AGENT_DRIVERS` and to `createAgentDriver`. This is what makes "same back end, different agent" a config choice instead of a fork: the runner and the session service only ever call the interface, never a specific agent's SDK directly.
+This folder holds the `AgentDriver` interface, the Claude driver (`createClaudeAgentDriver` in [`claude.ts`](claude.ts)), the scripted agent ([`scripted.ts`](scripted.ts)), and `createAgentDriver` in [`drivers.ts`](drivers.ts), which builds the driver the `AGENT_DRIVER` setting names. A new driver is added to `AGENT_DRIVERS` and to `createAgentDriver`. This is what makes "same back end, different agent" a config choice instead of a fork: the runner and the session service only ever call the interface, never a specific agent's SDK directly.
 
-Interface: [`AgentDriver.ts`](AgentDriver.ts). The session lifecycle and the workspace each session runs in: [`docs/architecture.md`](../../../docs/architecture.md). How the Claude driver works, and why: [`docs/drivers.md`](../../../docs/drivers.md).
+Interface: [`AgentDriver.ts`](AgentDriver.ts). The session lifecycle and the workspace each session runs in: [Sessions](../../../docs/architecture.md#sessions) and [Workspaces](../../../docs/architecture.md#workspaces). How the Claude driver works, and why: [`docs/drivers.md`](../../../docs/drivers.md).
 
 ## Project instructions
 

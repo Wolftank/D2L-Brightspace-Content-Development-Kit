@@ -1,98 +1,133 @@
-# Front end
+# front-end
 
-The browser app provides a project conversation, the latest build and QA findings, and a local activity preview. Checks run in the back end.
+The front end is the React app the instructor uses: My projects, the chat, the build panel with QA findings and suggestions, the preview, and the Add to D2L guide. It shows what the back end returns and runs no checks itself. This README covers running it, how its screens behave, the stub back end, and its tests. The API it calls is in [docs/architecture.md](../docs/architecture.md), and installing the repository is in the [root README](../README.md#for-developers-run-test-and-release-cdk).
 
-## Local preview
+## Run the front end
 
-Requires Node 20.19+, Node 22.13+, or Node 24+. Install dependencies with `npm install` at the repository root, then run these commands in `front-end/`, in separate terminals:
+**With the stub.** The stub (`stub/server.ts`) is a small fake back end with scripted replies, a saved SCORM starter, and previews through the kit's emulator. It needs no Claude account. In `front-end/`, in two terminals:
 
-```
+```powershell
 npm run stub
+```
+
+```powershell
 npm run dev:stub
 ```
 
-Open http://127.0.0.1:5173. Name your project and send a request. After the reply, send a change to produce version 2. The stub uses scripted replies and the saved SCORM starter activity; its preview runs through the kit's D2L emulator. The stub download is the saved SCORM starter fixture.
+Open http://127.0.0.1:5173, name a project, and send a request. After the reply, send a change to make version 2. The stub's download is its saved SCORM starter. Its projects are kept in memory and are gone when it restarts.
 
-A project can be reopened at `/?project=<projectId>`. Reload restores its history, builds and any running turn. Drafts stay in the current browser session, separately for each project. Stub projects live in memory and disappear when the stub server restarts.
+**With the real back end.** Start the back end ([its README](../back-end/README.md#run-the-back-end)), then in `front-end/`:
 
-## Project list (F16)
-
-The home URL `/` loads the instructor's projects through B30's `GET /api/projects`. Saved projects appear in the server's most-recently-used order, with title, format, latest build status/version, and the last-used date and time. The list uses B30's complete response without an additional request per row.
-
-If there are no projects, home opens Create an activity. My projects is available from each workspace; New project opens `/?new=1` directly. Creating a project replaces that URL with its project URL, so reload can reopen it. Returning home always shows the list when projects exist, independently of browser-session storage. A failed list request displays an error and retry action rather than an empty workspace.
-
-Opening a saved project fetches its metadata and uses the existing server history/event replay for its conversation, builds, preview, and any active request. Local drafts use project-specific session storage and do not appear in another project or a new project.
-
-Automated coverage includes empty startup, list metadata and keyboard navigation, narrow layouts, axe checks, fresh browser sessions, follow-up builds on the real back end with its scripted agent, and a packaged Windows close/relaunch/continue test. Manual NVDA reading remains a separate check.
-
-`npm run dev` proxies to the real back end at port 3000. The real back end and stub provide the message-history route; configure the separate preview origin for interactive build previews:
-
-- `GET /api/projects/:id/messages` returns `{ items, nextCursor? }`, oldest first. Instructor messages include a `turn` with its status and plain-language error, when present. The app follows every page and merges messages by ID.
-- F6 renders ready builds through the emulator on a separate preview origin. `VITE_PREVIEW_ORIGIN` sets it for the dev server (`.env.development`); stub mode uses port 3002. A build made with `npm run build` leaves it unset and uses `http://preview.localhost` on the app's own port, because the back end that serves the built app (`APP_DIR`) serves previews on that port too.
-
-The history shape follows the shared contract: instructor `turn` contains `{ id, status, error }`.
-
-## Conversation behavior
-
-Live progress and the working indicator sit in the build panel. At turn end it collapses to a single outcome line. The instructor and agent messages stay in order. Distinct assistant messages within a turn have separate bubbles, including text before and after tool calls. Send stays disabled while the request runs, and the message box remains editable so the next request can be drafted. Failed sends retain the draft.
-
-The build panel shows the newest build. The preview shows the newest ready build, so a checking or failed build keeps the previous ready preview and its version label. Restart reloads the emulator with a fresh attempt. The build card lists QA findings one entry per rule, the ones that need a fix first: "Needs a fix" or "Worth a look", the finding's plain-language explanation, and a Details toggle that holds its technical text. The desktop layout places chat and build side by side with preview below; narrow windows stack the three regions.
-
-An open project's Format menu changes its format between requests. Before a format is set it also shows Let CDK choose. Changing a format that is set asks first, because work that isn't in a version yet is lost, then drafts a request to rebuild in the new format. Until that rebuild, the build card says which format its version is in. Send is disabled while the change saves.
-
-## Stub scenarios
-
-- `[multi-message]`: two distinct agent messages around a tool call, preserved after reload and reopening.
-- `[qa-fail]`: failed QA build; an ordinary follow-up produces the next ready version.
-- `[turn-fail]`: agent failure; an ordinary follow-up continues the same project.
-- `[signed-out]`: fails with `agent_signed_out` and signs the stub agent out for that browser, so a reload shows the Design panel's sign-in notice with Send disabled. **Sign in to Claude** signs it back in, and coming back to the window or pressing **Check again** clears the notice.
-- `[long-step]`: 20-second pause for checking the timer, reload and drafts.
-- `[long-feed]`: 60 progress lines for checking scrolling. The feed follows at the bottom, pauses when scrolled up, and resumes with Jump to latest or a new turn.
-
-## Validation
-
-```
-npm test
-npm run lint
-npm run typecheck
-npx playwright install chromium firefox
-npm run test:e2e
-npm run test:e2e:real
+```powershell
+npm run dev
 ```
 
-`test:e2e` runs against the stub. `test:e2e:real` runs the main flows (a passing build and its download, a QA failure, a failed turn, and a follow-up's version 2) against the real back end with the scripted agent, so nothing is billed; it starts both servers itself, on ports 3010 and 5180, clear of the stub and the dev server.
+The dev server proxies `/api` to the back end at `http://127.0.0.1:3000`, or to `API_TARGET` when set.
 
-Browser tests cover follow-ups on ready and failed builds, message order, reload, reopening with empty session storage, preview replacement and restart, retained ready previews, mobile stacking, focus and automated WCAG checks.
+**Previews.** Ready builds are previewed on a separate preview origin (see [Preview origin](../docs/architecture.md#preview-origin)):
 
-Manual keyboard and NVDA check: send `[long-step]`, confirm focus returns to the message box and Send is disabled with an explanation. Draft a follow-up, reload, and confirm it stays. Confirm timer ticks are silent, progress updates are announced, and the completed agent reply is announced once. Tab through Conversation, history, the message box, Build panel, download, Preview, Restart preview, and the activity controls. At desktop and narrow widths, verify visible focus and no horizontal page scrolling. NVDA verification remains manual.
+| How the app runs | Preview origin | Set by |
+|---|---|---|
+| `npm run dev` | `http://preview.localhost:3000` | `VITE_PREVIEW_ORIGIN` in `.env.development` |
+| `npm run dev:stub` | `http://127.0.0.1:3002`, the stub's preview server | `VITE_PREVIEW_ORIGIN` in `.env.stub`, which also sets `API_TARGET` to the stub on port 3001 |
+| A build from `npm run build`, served by the back end (`APP_DIR`), as in the desktop app | `http://preview.localhost` on the app's own port | nothing: the app derives it |
 
-## F11 recovery integration
+## How the screens behave
 
-Errors use the shared `NextStep` from `@cdk/contract`: `send_again`, `sign_in`, `try_later`, `smaller_request`, `wait`, `new_project`, and `ask_for_fix`. B24 supplies these on API, turn, history, and build errors. The UI validates incoming errors and does not infer actions from codes. Ask for a fix prepares a follow-up in the composer and preserves an existing draft.
+### My projects
 
-The `sign_in` step shows a **Sign in to Claude** button that starts the agent's sign-in (F19). Manual NVDA verification remains outstanding.
+- The home page, `/`, lists the instructor's projects from `GET /api/projects`, most recently used first, each with its title, format, latest version and its status, and when it was last used. One request loads the whole list.
+- With no projects, home opens Create an activity. My projects is reachable from every project, and New project opens `/?new=1`.
+- Creating a project replaces the URL with the project's own, `/?project=<projectId>`, so a reload reopens it. Coming home shows the list whenever projects exist.
+- A failed list request shows an error and a retry button, not an empty page.
+- Each project has a Delete button that asks to confirm. Focus starts on Cancel, Esc cancels and returns focus to the Delete button, and after a delete focus moves to the My projects heading. If a request is running, the dialog says to stop it first, and nothing is deleted.
 
-Stub markers use each shared next-step identifier in brackets. `[qa-fail]` covers build recovery, `[cancelled]` covers cancellation, and `[drop-lost]` covers explicit reconnect.
+### A project
 
-## Add to D2L guide (F13)
+- Opening a project loads its details, then its chat, versions, preview, and any running request from the message history and the event stream. A reload restores all of them.
+- The app reads every page of `GET /api/projects/:projectId/messages` and merges messages by ID.
+- Drafts are kept in the browser session, separately for each project, so a draft never appears in another project.
+- The title can be renamed in place.
 
-A ready SCORM build's download opens the instructions without changing the download endpoint. The adjacent Add to D2L instructions button reopens them. The labelled native dialog supports Close and Escape, explicitly wraps Tab/Shift+Tab, and returns focus to its opener. Its ordered steps cover upload, grading, visibility, and testing with a real enrolled test student. The optional deploy.txt uses the same content as the dialog. Other output formats do not receive SCORM instructions.
+### The chat
 
-Sources checked October 17, 2026:
+- Instructor and agent messages stay in order. Each agent message in a request has its own bubble, including text before and after tool calls.
+- Send is disabled while a request runs, but the message box stays editable, so the next request can be drafted. A failed send keeps the draft.
+- Live progress and the working indicator are in the build panel. When a request ends they collapse to one line saying how it ended.
+- The progress feed follows the newest line, pauses when scrolled up, and resumes with Jump to latest or a new request.
 
-- The kit's `skills/d2l-scorm-package/SKILL.md`, Getting it into D2L and Verifying it actually works, supplies the measured SCSU upload path and the distinction between instructor preview and actual gradebook verification.
-- [D2L import and manage SCORM](https://community.d2l.com/brightspace/kb/articles/4971-import-and-manage-scorm)
-- [D2L content visibility](https://community.d2l.com/brightspace/kb/articles/3382-hide-content-topics-modules-and-downloads)
-- [D2L student-experience testing](https://community.d2l.com/brightspace/kb/articles/35011)
-- [SCSU Academic Technologies](https://www.stcloudstate.edu/ITS/services/academic/default.aspx) confirms the campus sign-in destination.
+### The build panel and preview
 
-The desktop window opens only these four guide destinations in the system browser; other popup destinations remain denied.
+- The build panel shows the newest version. The preview shows the newest ready version, so while a version is being checked, or if it failed, the previous ready version stays in the preview with its version label.
+- Restart preview reloads the emulator with a fresh attempt.
+- QA findings are listed one per rule, the ones that need a fix first. Each says "Needs a fix" or "Worth a look", gives the finding's plain-language explanation, and has a Details toggle with its technical text.
+- On a wide window the chat and the build panel sit side by side with the preview below. On a narrow window the three stack.
 
-Acceptance still requiring a person with sandbox access:
+### Changing the format
 
-- [ ] Someone outside the development team follows the steps in the SCSU sandbox.
-- [ ] A real enrolled test student completes the uploaded build and the instructor verifies its score, repeat-attempt calculation, and reopen behavior.
-- [ ] Keyboard/NVDA reading confirms the dialog title, ordered steps, links, and focus return.
-- [ ] The packaged Windows app opens the guide links in the system browser.
+An open project's Format menu changes its format between requests. Before a format is set, it also offers Let CDK choose. Changing a format that is already set asks first, because work that isn't in a version yet is lost, then drafts a request to rebuild in the new format. Until that rebuild, the build card says which format its version is in. Send is disabled while the change saves.
 
-The connected browser had no D2L session during implementation. Automated browser checks use the local scripted stub and do not establish sandbox/gradebook correctness.
+### Errors and next steps
+
+- Every error carries a `NextStep` from `@cdk/contract`: `send_again`, `sign_in`, `try_later`, `smaller_request`, `wait`, `new_project`, or `ask_for_fix`. The meaning of each is in [Errors](../docs/architecture.md#errors).
+- The app checks the shape of each error it receives and acts on its `nextStep` alone, never on its code.
+- Ask for a fix drafts a follow-up in the message box and keeps any draft already there.
+- `sign_in` shows **Sign in to Claude**, which starts the agent's sign-in in the browser.
+
+### The Add to D2L guide
+
+Downloading a ready version opens instructions for adding it to D2L, and the Add to D2L instructions button next to the download reopens them. A SCORM package and a content topic each get their own steps.
+
+- The guide is a labelled native dialog. Close and Esc close it, Tab and Shift+Tab wrap inside it, and focus returns to the control that opened it.
+- Its numbered steps cover uploading, grading, visibility, and testing with a real enrolled test student.
+- Save instructions as text downloads the same steps as `deploy.txt`.
+- The desktop app opens the guide's links, and no other pop-up, in the system browser.
+
+The steps come from the kit's `skills/d2l-scorm-package/SKILL.md` ("Getting it into D2L" and "Verifying it actually works"), which holds SCSU's measured upload path and the difference between the instructor's preview and real gradebook results, and from these pages:
+
+- [D2L: import and manage SCORM](https://community.d2l.com/brightspace/kb/articles/4971-import-and-manage-scorm)
+- [D2L: hide content topics, modules and downloads](https://community.d2l.com/brightspace/kb/articles/3382-hide-content-topics-modules-and-downloads)
+- [D2L: student-experience testing](https://community.d2l.com/brightspace/kb/articles/35011)
+- [SCSU Academic Technologies](https://www.stcloudstate.edu/ITS/services/academic/default.aspx), for the campus D2L sign-in address
+
+Not yet checked, because it needs someone with access to the SCSU sandbox:
+
+- Someone outside the team follows the steps in the sandbox.
+- A real enrolled test student completes an uploaded version, and the instructor checks its score, a repeated attempt, and reopening it.
+- The packaged app opens the guide's links in the system browser.
+
+## The stub's scenarios
+
+A marker in the message picks a scenario. Markers the stub shares with the back end's [scripted agent](../back-end/README.md#the-scripted-agent), `[qa-fail]`, `[turn-fail]`, `[signed-out]`, `[long-step]`, and `[cancelled]`, behave the same in both, so a browser test runs against either.
+
+| Marker | What happens |
+|---|---|
+| none | A passing build. A later message makes the next version |
+| `[qa-fail]` | A build that fails the QA check; an ordinary follow-up makes the next, ready version |
+| `[turn-fail]` | The request fails; an ordinary follow-up continues the same project |
+| `[signed-out]` | Fails with `agent_signed_out` and signs the stub's agent out for this browser, so a reload shows the sign-in notice with Send disabled. **Sign in to Claude** signs it back in, and returning to the window or pressing **Check again** clears the notice |
+| `[cancelled]` | The request is cancelled |
+| `[long-step]` | A 20-second pause, for checking the timer, reload, and drafts |
+| `[long-feed]` | 60 progress lines, for checking scrolling |
+| `[multi-message]` | Two agent messages around a tool call, kept after reload and reopening |
+| `[meaningful-progress]` | Progress lines with details, for checking they survive a reload |
+| `[drop]` | The event stream drops, and the feed says it is reconnecting |
+| `[drop-lost]` | The event stream is lost, and the feed says so until a reload |
+| `[send_again]`, `[try_later]`, and each other next step | The request fails with that next step |
+| "with design suggestions" | The build records two design suggestions |
+
+## Tests
+
+| Script | What it runs |
+|---|---|
+| `npm test` | Component and unit tests with Vitest |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run test:e2e` | Browser tests in `e2e/` against the stub, in Chromium and Firefox |
+| `npm run test:e2e:real` | Browser tests in `e2e-real/` against the real back end with the scripted agent, in Chromium. It starts both servers itself, on ports 3010 and 5180, clear of the stub and the dev server |
+
+Install the browsers once with `npx playwright install chromium firefox`.
+
+The browser tests cover follow-ups on ready and failed builds, message order, reload, reopening with empty session storage, preview replacement and restart, keeping the last ready preview, narrow layouts, focus, the project list, deleting a project, and an axe scan of every state ([docs/accessibility.md](../docs/accessibility.md)). Against the real back end they cover a passing build and its download, a QA failure, a failed request, a follow-up's version 2, and deleting a project. The desktop app's smoke tests close, reopen, and continue a project in the packaged app.
+
+**Manual keyboard and screen-reader check.** Send `[long-step]` and confirm that focus returns to the message box and that Send is disabled with an explanation. Draft a follow-up, reload, and confirm it stays. Confirm that timer ticks are silent, progress updates are announced, and the finished reply is announced once. Tab through the chat, the message box, the build panel, the download, the preview, Restart preview, and the activity's controls. At wide and narrow widths, check that focus is visible and the page never scrolls sideways.

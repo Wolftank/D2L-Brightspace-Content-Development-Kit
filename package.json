@@ -14,7 +14,7 @@
     "package": "npm run build --workspaces --if-present && npm run package --workspace cdk-desktop"
   },
   "engines": {
-    "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
+    "node": ">=24.0.0"
   },
   "allowScripts": {
     "better-sqlite3@12.11.1": true,
