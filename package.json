@@ -16,6 +16,9 @@
   "engines": {
     "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
   },
+  "overrides": {
+    "tar": "^8.0.2"
+  },
   "allowScripts": {
     "better-sqlite3@12.11.1": true,
     "esbuild@0.18.20": true,
