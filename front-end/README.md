@@ -1,6 +1,6 @@
 # front-end
 
-The browser app provides a project conversation, build versions and QA findings, and a local activity preview. Checks run in the back end.
+The front end is the React app the instructor uses: My projects, the chat, the build panel with QA findings and suggestions, the preview, and the Add to D2L guide. It shows what the back end returns and runs no checks itself. This README covers running it, how its screens behave, the stub back end, and its tests. The API it calls is in [docs/architecture.md](../docs/architecture.md), and installing the repository is in the [root README](../README.md#for-developers-run-test-and-release-cdk).
 
 ## Run the front end
 
@@ -60,6 +60,8 @@ The dev server proxies `/api` to the back end at `http://127.0.0.1:3000`, or to 
 ### The build panel and preview
 
 - The build panel shows the newest version. The preview shows the newest ready version, so while a version is being checked, or if it failed, the previous ready version stays in the preview with its version label.
+- Once a project has two versions, a Version menu lists them newest first. Choosing an earlier version shows its QA findings, suggestions and download in the build panel, with Back to latest. A ready earlier version has its own preview; one that failed QA has no preview or download. A new version, or a restore, shows the latest again. Browsing keeps the conversation and the draft, and a request always changes the latest version.
+- Restore this version asks first, then saves that version's files as a new version and gives the project that version's format. It is unavailable while a request runs or the format is changing, and sending is unavailable while it runs. A restore that fails keeps the version that was shown and gives the error with its next step.
 - Restart preview reloads the emulator with a fresh attempt.
 - QA findings are listed one per rule, the ones that need a fix first. Each says "Needs a fix" or "Worth a look", gives the finding's plain-language explanation, and has a Details toggle with its technical text.
 - On a wide window the chat and the build panel sit side by side with the preview below. On a narrow window the three stack.
@@ -101,6 +103,8 @@ Not yet checked, because it needs someone with access to the SCSU sandbox:
 
 A marker in the message picks a scenario. Markers the stub shares with the back end's [scripted agent](../back-end/README.md#the-scripted-agent), `[qa-fail]`, `[turn-fail]`, `[signed-out]`, `[long-step]`, and `[cancelled]`, behave the same in both, so a browser test runs against either.
 
+Started with `STUB_VERSION_HISTORY=1` (in PowerShell, `$env:STUB_VERSION_HISTORY='1'; npm run stub`), the stub also has a project named Version history example with three versions, the middle one failing QA. Every version's download is the stub's saved package.
+
 | Marker | What happens |
 |---|---|
 | none | A passing build. A later message makes the next version |
@@ -130,16 +134,6 @@ A marker in the message picks a scenario. Markers the stub shares with the back 
 
 Install the browsers once with `npx playwright install chromium firefox`.
 
-The browser tests cover follow-ups on ready and failed builds, message order, reload, reopening with empty session storage, preview replacement and restart, keeping the last ready preview, narrow layouts, focus, the project list, deleting a project, and an axe scan of every state ([docs/accessibility.md](../docs/accessibility.md)). Against the real back end they cover a passing build and its download, a QA failure, a failed request, a follow-up's version 2, and deleting a project. The desktop app's smoke tests close, reopen, and continue a project in the packaged app.
+The browser tests cover follow-ups on ready and failed builds, message order, reload, reopening with empty session storage, preview replacement and restart, keeping the last ready preview, narrow layouts, focus, the project list, choosing and restoring an earlier version, deleting a project, and an axe scan of every state ([docs/accessibility.md](../docs/accessibility.md)). Against the real back end they cover a passing build and its download, a QA failure, a failed request, a follow-up's version 2, restoring an earlier version, and deleting a project. The desktop app's smoke tests close, reopen, and continue a project in the packaged app.
 
-The connected browser had no D2L session during implementation. Automated browser checks use the local scripted stub and do not establish sandbox/gradebook correctness.
-
-## Version history (F26)
-
-The Build panel shows a Version menu once two versions exist, newest first. Selecting a version shows its QA findings, suggestions, download and D2L guide. Ready earlier versions have their own preview; a failed earlier version has no preview or download. Back to latest returns to the newest version. New builds and successful restores select latest automatically. Browsing preserves the conversation and unsent draft; new requests always use the project's current output.
-
-Restore this version asks for confirmation and calls B40's POST /api/builds/:buildId/restore. The backend saves a new checked version, preserving earlier versions, or returns the latest when the output already matches. Restoring an earlier format updates the project format. Restore is unavailable during a queued/running request or format change; sending and format changes are unavailable during restore. A failed restore keeps the selected version and shows the backend's error and next step.
-
-For an immediately browsable three-version stub project, start the stub with STUB_VERSION_HISTORY=1 (PowerShell: `$env:STUB_VERSION_HISTORY='1'; npm run stub`), then open My projects and Version history example. The middle version fails QA. The stub uses its saved fixture ZIP for every version; real-backend coverage verifies restored file contents.
-
-Automated coverage: Chromium and Firefox browse/restore/error/cancel/active-request flows and axe WCAG 2.2 A/AA scans; a scripted-agent real-backend test covers restored output, format changes, no-op restore and subsequent requests. The NVDA version-history check passed after fixing the confirmation warning's accessible description; see the [screen reader results](../docs/accessibility.md#version-history-screen-reader-check).
+**Manual keyboard and screen-reader check.** Send `[long-step]` and confirm that focus returns to the message box and that Send is disabled with an explanation. Draft a follow-up, reload, and confirm it stays. Confirm that timer ticks are silent, progress updates are announced, and the finished reply is announced once. Tab through the chat, the message box, the build panel, the download, the preview, Restart preview, and the activity's controls. At wide and narrow widths, check that focus is visible and the page never scrolls sideways.
