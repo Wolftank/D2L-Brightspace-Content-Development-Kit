@@ -1,6 +1,6 @@
 # front-end
 
-The front end is the React app the instructor uses: My projects, the chat, the build panel with QA findings and suggestions, the preview, and the Add to D2L guide. It shows what the back end returns and runs no checks itself. This README covers running it, how its screens behave, the stub back end, and its tests. The API it calls is in [docs/architecture.md](../docs/architecture.md), and installing the repository is in the [root README](../README.md#for-developers-run-test-and-release-cdk).
+The browser app provides a project conversation, build versions and QA findings, and a local activity preview. Checks run in the back end.
 
 ## Run the front end
 
@@ -130,4 +130,14 @@ Install the browsers once with `npx playwright install chromium firefox`.
 
 The browser tests cover follow-ups on ready and failed builds, message order, reload, reopening with empty session storage, preview replacement and restart, keeping the last ready preview, narrow layouts, focus, the project list, deleting a project, and an axe scan of every state ([docs/accessibility.md](../docs/accessibility.md)). Against the real back end they cover a passing build and its download, a QA failure, a failed request, a follow-up's version 2, and deleting a project. The desktop app's smoke tests close, reopen, and continue a project in the packaged app.
 
-**Manual keyboard and screen-reader check.** Send `[long-step]` and confirm that focus returns to the message box and that Send is disabled with an explanation. Draft a follow-up, reload, and confirm it stays. Confirm that timer ticks are silent, progress updates are announced, and the finished reply is announced once. Tab through the chat, the message box, the build panel, the download, the preview, Restart preview, and the activity's controls. At wide and narrow widths, check that focus is visible and the page never scrolls sideways.
+The connected browser had no D2L session during implementation. Automated browser checks use the local scripted stub and do not establish sandbox/gradebook correctness.
+
+## Version history (F26)
+
+The Build panel shows a Version menu once two versions exist, newest first. Selecting a version shows its QA findings, suggestions, download and D2L guide. Ready earlier versions have their own preview; a failed earlier version has no preview or download. Back to latest returns to the newest version. New builds and successful restores select latest automatically. Browsing preserves the conversation and unsent draft; new requests always use the project's current output.
+
+Restore this version asks for confirmation and calls B40's POST /api/builds/:buildId/restore. The backend saves a new checked version, preserving earlier versions, or returns the latest when the output already matches. Restoring an earlier format updates the project format. Restore is unavailable during a queued/running request or format change; sending and format changes are unavailable during restore. A failed restore keeps the selected version and shows the backend's error and next step.
+
+For an immediately browsable three-version stub project, start the stub with STUB_VERSION_HISTORY=1 (PowerShell: `$env:STUB_VERSION_HISTORY='1'; npm run stub`), then open My projects and Version history example. The middle version fails QA. The stub uses its saved fixture ZIP for every version; real-backend coverage verifies restored file contents.
+
+Automated coverage: Chromium and Firefox browse/restore/error/cancel/active-request flows and axe WCAG 2.2 A/AA scans; a scripted-agent real-backend test covers restored output, format changes, no-op restore and subsequent requests. The NVDA version-history check passed after fixing the confirmation warning's accessible description; see the [screen reader results](../docs/accessibility.md#version-history-screen-reader-check).
