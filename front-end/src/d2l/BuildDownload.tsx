@@ -26,7 +26,7 @@ export function BuildDownload({ build }: { build: Pick<Build, 'id' | 'version' |
     <a className="download" href={buildDownloadUrl(build.id)} onClick={openGuide}>
       {isTopic ? 'Download Content Topic package' : 'Download SCORM package'}
     </a>
-    <button type="button" className="guide-reopen" onClick={openGuide}>Add to D2L instructions</button>
+    <button type="button" onClick={openGuide}>Add to D2L instructions</button>
     <dialog ref={dialog} className="d2l-guide" aria-labelledby="d2l-guide-title"
       onKeyDown={event => {
         if (event.key !== 'Tab') return;

@@ -1,6 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { StatusLine } from './hooks/useProjectEvents';
 
+/** How far above the latest line the log is scrolled, in pixels, before Jump to latest is offered: about two lines. */
+const JUMP_DISTANCE = 72;
+
+function distanceFromLatest(element: HTMLElement): number {
+  return element.scrollHeight - element.clientHeight - element.scrollTop;
+}
+
 export function StatusFeed({ lines, turnId }: { lines: StatusLine[]; turnId: string | null }) {
   const viewport = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -15,20 +22,22 @@ export function StatusFeed({ lines, turnId }: { lines: StatusLine[]; turnId: str
     } else summary.push(line);
     return summary;
   }, []);
-  const [paused, setPaused] = useState(false);
+  const [away, setAway] = useState(false);
 
   useLayoutEffect(() => {
     if (previousTurn.current !== turnId) {
       previousTurn.current = turnId;
       following.current = true;
-      setPaused(false);
     }
-    if (following.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+    const element = viewport.current;
+    if (!element) return;
+    if (following.current) element.scrollTop = element.scrollHeight;
+    setAway(distanceFromLatest(element) > JUMP_DISTANCE);
   }, [lines, turnId, details]);
 
   function jumpToLatest() {
     following.current = true;
-    setPaused(false);
+    setAway(false);
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
   }
 
@@ -38,10 +47,7 @@ export function StatusFeed({ lines, turnId }: { lines: StatusLine[]; turnId: str
       <div id="progress-steps" className="status-feed-viewport" ref={viewport} role="log" aria-label="Build progress"
         aria-live="polite" aria-relevant="additions text" tabIndex={0}
         onWheel={(event) => {
-          if (event.deltaY < 0) {
-            following.current = false;
-            setPaused(true);
-          }
+          if (event.deltaY < 0) following.current = false;
         }}
         onKeyDown={(event) => {
           if (event.key === 'End') {
@@ -51,7 +57,6 @@ export function StatusFeed({ lines, turnId }: { lines: StatusLine[]; turnId: str
           }
           if (['Home', 'PageUp', 'ArrowUp'].includes(event.key)) {
             following.current = false;
-            setPaused(true);
             if (event.key === 'Home') {
               event.preventDefault();
               event.currentTarget.scrollTop = 0;
@@ -59,17 +64,15 @@ export function StatusFeed({ lines, turnId }: { lines: StatusLine[]; turnId: str
           }
         }}
         onScroll={(event) => {
-          const element = event.currentTarget;
-          following.current = element.scrollHeight - element.clientHeight - element.scrollTop <= 4;
-          setPaused(!following.current);
+          const distance = distanceFromLatest(event.currentTarget);
+          following.current = distance <= 4;
+          setAway(distance > JUMP_DISTANCE);
         }}>
         <ol className="status-feed">
           {visibleLines.map((line) => <li key={line.seq}>{line.text}</li>)}
         </ol>
       </div>
-      <div className="status-feed-controls">
-        {paused && <button type="button" onClick={jumpToLatest}>Jump to latest</button>}
-      </div>
+      {away && <button type="button" className="jump-to-latest" onClick={jumpToLatest}>Jump to latest</button>}
     </div>
   );
 }

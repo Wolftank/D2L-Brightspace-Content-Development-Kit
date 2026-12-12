@@ -344,7 +344,7 @@ describe('format of an open project', () => {
 
     fireEvent.change(screen.getByLabelText('Format'), { target: { value: 'topic' } });
     const confirmation = screen.getByRole('group', { name: 'Change format' });
-    expect(confirmation).toHaveTextContent("Change to Content topic? The activity starts over in that format. Work that isn't in a version yet is lost.");
+    expect(confirmation).toHaveTextContent("Change to Content topic? Your next request rebuilds the activity in that format. Your versions stay. Changes made since the latest version, for example by a request that was stopped, are lost.");
     expect(fetchMock).not.toHaveBeenCalledWith('/api/projects/p1', expect.anything());
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Change format' }));
     await waitFor(() => expect(send).toBeDisabled());

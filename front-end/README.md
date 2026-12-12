@@ -54,8 +54,8 @@ The dev server proxies `/api` to the back end at `http://127.0.0.1:3000`, or to 
 - Instructor and agent messages stay in order. Each agent message in a request has its own bubble, including text before and after tool calls.
 - An agent message shows its markdown as formatted text. A link shows as its words and address, and HTML shows as text.
 - Send is disabled while a request runs, but the message box stays editable, so the next request can be drafted. A failed send keeps the draft.
-- Live progress and the working indicator are in the build panel. When a request ends they collapse to one line saying how it ended.
-- The progress feed follows the newest line, pauses when scrolled up, and resumes with Jump to latest or a new request.
+- Live progress and the working indicator are in the build panel. The progress feed's last line says how the request ended.
+- The progress feed follows the newest line and pauses when scrolled up. Jump to latest appears once the feed is about two lines above the newest line, and it or a new request resumes following.
 
 ### The build panel and preview
 
@@ -66,7 +66,7 @@ The dev server proxies `/api` to the back end at `http://127.0.0.1:3000`, or to 
 
 ### Changing the format
 
-An open project's Format menu changes its format between requests. Before a format is set, it also offers Let CDK choose. Changing a format that is already set asks first, because work that isn't in a version yet is lost, then drafts a request to rebuild in the new format. Until that rebuild, the build card says which format its version is in. Send is disabled while the change saves.
+An open project's Format menu changes its format between requests. Before a format is set, it also offers Let CDK choose. Changing a format that is already set asks first, because changes made since the latest version are lost, then drafts a request to rebuild in the new format. Until that rebuild, the build card says which format its version is in. Send is disabled while the change saves.
 
 ### Errors and next steps
 

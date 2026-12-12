@@ -40,7 +40,7 @@ async function sendFollowUp(page: Page): Promise<void> {
 async function expectSecondBuildReady(page: Page): Promise<void> {
   await expect(buildCard(page)).toContainText('Version 2', { timeout: TURN_TIMEOUT });
   await expect(buildCard(page).getByRole('heading', { name: 'Ready to download' })).toBeVisible();
-  await expect(progressFeed(page).getByRole('listitem').last()).toHaveText('Build complete', { timeout: TURN_TIMEOUT });
+  await expect(progressFeed(page).getByRole('listitem').last()).toHaveText('Request complete', { timeout: TURN_TIMEOUT });
   await expect(sendButton(page)).toBeEnabled();
 }
 
@@ -58,7 +58,7 @@ test('a first request that fails QA shows the findings and no download', async (
     'Starting your build',
     'Building from the SCORM starter',
     'QA gate reported 2 findings',
-    'Build complete',
+    'Request complete',
   ]);
 });
 
@@ -98,7 +98,7 @@ test('a follow-up in the thread starts a new turn that produces a ready second b
     'Starting your build',
     'Building from the SCORM starter',
     'Running the QA gate',
-    'Build complete',
+    'Request complete',
   ]);
   const card = buildCard(page);
   await expect(card.getByRole('listitem')).toHaveCount(0);
