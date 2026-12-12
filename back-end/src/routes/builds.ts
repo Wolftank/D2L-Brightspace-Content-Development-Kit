@@ -1,6 +1,6 @@
 import { finished } from 'node:stream';
 import { Router } from 'express';
-import type { BuildResponse } from '@cdk/contract';
+import type { BuildResponse, RestoreBuildResponse } from '@cdk/contract';
 import type { Deps } from '../deps.js';
 import { log } from '../log.js';
 
@@ -8,7 +8,7 @@ export function buildsRouter(deps: Deps): Router {
   const router = Router();
 
   router.get('/builds/:buildId', (req, res) => {
-    res.status(200).json({ build: deps.builds.get(req.user.id, req.params.buildId), deployments: [] } satisfies BuildResponse);
+    res.status(200).json({ build: deps.builds.get(req.user.id, req.params.buildId) } satisfies BuildResponse);
   });
 
   router.get('/builds/:buildId/download', async (req, res) => {
@@ -23,6 +23,11 @@ export function buildsRouter(deps: Deps): Router {
     finished(res, (err) => {
       if (err) cancel();
     });
+  });
+
+  router.post('/builds/:buildId/restore', async (req, res) => {
+    const build = await deps.restores.restore(req.user.id, req.params.buildId);
+    res.status(200).json({ build } satisfies RestoreBuildResponse);
   });
 
   return router;

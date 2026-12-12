@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('download opens the SCORM guide with keyboard containment, focus return, and saved instructions', async ({ page }) => {
   test.setTimeout(60_000);
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('D2L guide');
   await page.getByLabel('What should students learn or do?').fill('Create a quiz');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -41,14 +41,14 @@ test('download opens the SCORM guide with keyboard containment, focus return, an
   const text = await textDownload;
   expect(text.suggestedFilename()).toBe('deploy.txt');
   expect(await readFile(await text.path(), 'utf8')).toContain('Complete the activity');
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'SCORM guide');
   await close.click();
   await expect(reopen).toBeFocused();
 });
 
 test('guide fits a phone viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('Mobile guide');
   await page.getByLabel('What should students learn or do?').fill('Create a quiz');
   await page.getByRole('button', { name: 'Send', exact: true }).click();

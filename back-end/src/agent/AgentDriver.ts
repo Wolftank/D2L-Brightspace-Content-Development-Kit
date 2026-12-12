@@ -1,7 +1,7 @@
-import type { ProgressCategory } from '@cdk/contract';
+import type { AgentSettings, ModelOption, ProgressCategory } from '@cdk/contract';
 import type { z, ZodRawShape } from 'zod';
 
-export type AgentName = 'claude' | 'copilot' | 'scripted';
+export type AgentName = 'claude' | 'scripted';
 
 /**
  * Drives one agent on behalf of the session service and the runner.
@@ -12,16 +12,33 @@ export type AgentName = 'claude' | 'copilot' | 'scripted';
 export interface AgentDriver {
   readonly name: AgentName;
 
+  /** The model a request runs on until the instructor chooses one. */
+  readonly defaultModel: string;
+
+  /** The models the agent's account can use. Empty when they can't be listed. */
+  models(): Promise<ModelOption[]>;
+
   /** Reports whether the agent is installed and signed in on this host. */
   probe(): Promise<ProbeResult>;
 
+  /** Starts the agent's own sign-in in the instructor's browser, replacing one still waiting. */
+  signIn(): void;
+
+  /** Ends a sign-in that is still waiting. */
+  endSignIn(): void;
+
   /** Opens a session in a workspace, reopening `sessionId` when given. */
   open(req: SessionRequest): Promise<AgentSession>;
+
+  /**
+   * Deletes every session the agent saved on this computer for `workspaceDir`,
+   * for a deleted project, and returns how many it deleted.
+   */
+  deleteSessions(workspaceDir: string): Promise<number>;
 }
 
 export interface ProbeResult {
   ok: boolean;
-  version?: string;
   /** Human-readable explanation when `ok` is false. */
   detail?: string;
 }
@@ -54,7 +71,7 @@ export interface SessionRequest {
 
   /** Tools exposed to the agent, bound to this project and instructor. The
    *  agent may call every one of them; making that true for a given agent's
-   *  SDK is the driver's job (see that agent's section in docs/drivers.md). */
+   *  SDK is the driver's job (see docs/drivers.md). */
   tools: ToolServerSpec;
 }
 
@@ -70,8 +87,8 @@ export interface AgentSession {
    *  `close()`. */
   readonly sessionId: string | null;
 
-  /** Runs one turn. */
-  send(input: TurnInput, limits: TurnLimits, signal: AbortSignal): AgentTurn;
+  /** Runs one turn on the model and effort in `settings`, which may differ from the session's earlier turns. */
+  send(input: TurnInput, settings: AgentSettings, limits: TurnLimits, signal: AbortSignal): AgentTurn;
 
   /** Releases any process the session holds. */
   close(): Promise<void>;
@@ -80,6 +97,8 @@ export interface AgentSession {
 export interface TurnInput {
   text: string;
   attachments: Array<{ path: string; name: string; mime: string }>;
+  /** What CDK tells the agent ahead of the instructor's text, such as the version the instructor restored. */
+  note?: string;
 }
 
 /** Caps on one turn. An omitted field imposes no limit. */

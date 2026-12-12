@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 const TURN_TIMEOUT = 20_000;
 
 async function submitRequest(page: Page, request: string) {
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('Workplace safety practice');
   await page.getByLabel('What should students learn or do?').fill(request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -36,7 +36,7 @@ test('a build the QA gate rejects shows its findings and offers no package', asy
 
   const card = buildCard(page, 'QA needs attention');
   await expect(card).toBeVisible({ timeout: TURN_TIMEOUT });
-  await expect(card.getByRole('listitem').first()).toContainText('completed');
+  await expect(card.getByRole('listitem').first()).toContainText('Students would only get one chance at a score.');
   await expect(page.getByRole('link', { name: 'Download SCORM package' })).toHaveCount(0);
 });
 

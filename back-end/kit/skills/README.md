@@ -1,6 +1,7 @@
 # The D2L skill spectrum
 
-Six skills. One entry point, four build paths, one gate.
+Seven skills. One entry point, four build paths, one gate, and optional
+design suggestions.
 
 ```
                        d2l-experience-router
@@ -29,6 +30,7 @@ built-in tool   A. external  B. content  C. SCORM        D. homepage widget
 | [`d2l-homepage-widget`](d2l-homepage-widget/SKILL.md) | It must be seen without anyone navigating to it, or be genuinely invisible to students |
 | [`d2l-tenant-qa`](d2l-tenant-qa/SKILL.md) | Anything is about to be uploaded, or is misbehaving in D2L |
 | [`d2l-activity-deployer`](d2l-activity-deployer/SKILL.md) | Getting a finished build into a course, and verifying it |
+| [`d2l-tilt-udl-suggestions`](d2l-tilt-udl-suggestions/SKILL.md) | Anything was built or changed, or someone asks how an activity or assignment could be clearer or reach more students |
 
 ## Destinations, and one that isn't
 
@@ -68,7 +70,7 @@ with server-enforced visibility. The gap was caught by IT reading along.
 
 Every claim traces to something measured on
 `stcloudstate.learn.minnstate.edu`, recorded in [`../probes/RESULTS.md`](../probes/RESULTS.md)
-and enforced by [`../harness/`](../harness/). Where something is a guess, it is
+and enforced by [`../qa/`](../qa/). Where something is a guess, it is
 marked `verified: false` in the tenant profile and the tooling says so out loud.
 
 That discipline exists because this project began with a confident, wrong
@@ -99,6 +101,6 @@ Worth knowing even without reading a skill in full. All four fail **silently**.
 argues for. Copy one rather than writing boilerplate.
 
 ```bash
-node harness/lint/lint.js skills/d2l-scorm-package/assets/starter --avenue scorm
-node harness/lint/lint.js skills/d2l-content-topic/assets/starter --avenue topic
+node qa/lint/lint.js skills/d2l-scorm-package/assets/starter --avenue scorm
+node qa/lint/lint.js skills/d2l-content-topic/assets/starter --avenue topic
 ```

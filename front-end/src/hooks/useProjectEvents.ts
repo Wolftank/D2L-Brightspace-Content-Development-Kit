@@ -7,6 +7,7 @@ import type {
   ProgressCategory,
   ChatMessage,
   Message,
+  Project,
   ProjectEvent,
 } from '@cdk/contract';
 
@@ -28,12 +29,14 @@ export interface ProjectEventState {
   statusLines: StatusLine[];
   streamingMessages: { id: string; turnId: string; text: string }[];
   builds: Build[];
+  updatedProject?: Project;
   messages: Message[];
   outcomes: Record<string, { status: string; message?: string; failure?: Failure }>;
 }
 
 type ProjectEventReducerAction =
   | ProjectEvent
+  | { type: 'build'; build: Build }
   | { type: 'message'; message: Message }
   | { type: 'history'; messages: ChatMessage[] }
   | {
@@ -80,13 +83,14 @@ export function projectEventReducer(
   action: ProjectEventReducerAction,
 ): ProjectEventState {
   if (!('kind' in action)) {
+    if (action.type === 'build') return { ...state, builds: updateBuilds(state.builds, action.build) };
     if (action.type === 'message') return { ...state, messages: mergeMessages(state.messages, [action.message]) };
     if (action.type === 'history') {
       const outcomes = { ...state.outcomes };
       for (const message of action.messages) {
         if (message.turn && !outcomes[message.turn.id]) outcomes[message.turn.id] = {
           status: message.turn.status,
-          ...(message.turn.status === 'cancelled' ? { message: 'This request was cancelled.', failure: { message: 'This request was cancelled.', nextStep: 'send_again' as const } } : message.turn.error ? { message: readFailure(message.turn.error).message, failure: readFailure(message.turn.error) } : {}),
+          ...(message.turn.error ? { message: readFailure(message.turn.error).message, failure: readFailure(message.turn.error) } : {}),
         };
       }
       return { ...state, messages: mergeMessages(state.messages, action.messages), streamingMessages: state.streamingMessages.filter(message => !action.messages.some(saved => saved.id === message.id)), outcomes };
@@ -163,15 +167,14 @@ export function projectEventReducer(
         ),
       };
 
+    case 'project.updated':
+      return { ...state, updatedProject: event.payload.project };
     case 'build.created':
     case 'build.updated':
       return {
         ...state,
         builds: updateBuilds(state.builds, event.payload.build),
       };
-
-    case 'deployment.updated':
-      return state;
 
     case 'turn.completed':
       return {
@@ -206,7 +209,8 @@ export function projectEventReducer(
     case 'turn.cancelled':
   return {
     ...state,
-    outcomes: { ...state.outcomes, [event.payload.turnId]: { status: 'cancelled', message: 'This request was cancelled.', failure: { message: 'This request was cancelled.', nextStep: 'send_again' as const } } },
+    outcomes: { ...state.outcomes, [event.payload.turnId]: { status: 'cancelled' } },
+    streamingMessages: state.streamingMessages.filter(message => message.turnId !== event.payload.turnId),
     turn: {
       id: event.payload.turnId,
       status: 'cancelled',
@@ -215,7 +219,7 @@ export function projectEventReducer(
     },
     statusLines: [
       ...state.statusLines,
-      { seq: event.seq, text: 'Build cancelled' },
+      { seq: event.seq, text: 'Request stopped' },
     ],
   };
 
@@ -224,6 +228,48 @@ default:
 }
 }
 
+const turnStatuses: readonly unknown[] = ['idle', 'running', 'completed', 'failed', 'cancelled'] satisfies ProjectEventState['turn']['status'][];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isProjectEventState(value: unknown): value is ProjectEventState {
+  if (!isRecord(value) || !isRecord(value.turn)) return false;
+  const { turn } = value;
+  return (turn.id === null || typeof turn.id === 'string')
+    && (turn.startedAt === null || typeof turn.startedAt === 'number')
+    && typeof turn.currentStep === 'string'
+    && turnStatuses.includes(turn.status)
+    && Array.isArray(value.statusLines)
+    && Array.isArray(value.streamingMessages)
+    && Array.isArray(value.builds)
+    && Array.isArray(value.messages)
+    && isRecord(value.outcomes);
+}
+
+/**
+ * Reads a project's saved event state from session storage.
+ *
+ * Saved state that is unreadable or not a ProjectEventState is discarded
+ * along with the saved stream position, so the event stream replays the
+ * project from the start.
+ */
+function readSavedState(projectId: string | null): ProjectEventState {
+  if (!projectId) return initialProjectEventState;
+  const stateKey = `progress-${projectId}-event-state`;
+  const saved = sessionStorage.getItem(stateKey);
+  if (saved === null) return initialProjectEventState;
+  try {
+    const parsed: unknown = JSON.parse(saved);
+    if (isProjectEventState(parsed)) return parsed;
+  } catch {
+    // Unreadable saved state is discarded below.
+  }
+  sessionStorage.removeItem(stateKey);
+  sessionStorage.removeItem(`progress-${projectId}-last-seq`);
+  return initialProjectEventState;
+}
 
 export function useProjectEvents(projectId: string | null) {
   const [retry, setRetry] = useState(0);
@@ -233,31 +279,14 @@ export function useProjectEvents(projectId: string | null) {
   ? `progress-${projectId}-event-state`
   : null;
 
-const [state, dispatch] = useReducer(
-  projectEventReducer,
-  initialProjectEventState,
-  (defaultState) => {
-    if (!storageStateKey) {
-      return defaultState;
-    }
-
-    const saved = sessionStorage.getItem(storageStateKey);
-
-    if (!saved) {
-      return defaultState;
-    }
-
-    try {
-      return JSON.parse(saved) as ProjectEventState;
-    } catch {
-      return defaultState;
-    }
-  },
-);
+const [state, dispatch] = useReducer(projectEventReducer, projectId, readSavedState);
 
 const previousStorageStateKey = useRef(storageStateKey);
 const skipNextPersist = useRef(false);
 
+// Keep this effect above the stream effect. When the project changes,
+// readSavedState clears last-seq for discarded state before the stream
+// effect reads it to build the ?after= URL.
 useEffect(() => {
   if (previousStorageStateKey.current === storageStateKey) {
     return;
@@ -266,39 +295,11 @@ useEffect(() => {
   previousStorageStateKey.current = storageStateKey;
   skipNextPersist.current = true;
 
-  if (!storageStateKey) {
-    dispatch({
-      type: 'restore',
-      projectId,
-      state: initialProjectEventState,
-    });
-    return;
-  }
-
-  const saved = sessionStorage.getItem(storageStateKey);
-
-  if (!saved) {
-    dispatch({
-      type: 'restore',
-      projectId,
-      state: initialProjectEventState,
-    });
-    return;
-  }
-
-  try {
-    dispatch({
-      type: 'restore',
-      projectId,
-      state: JSON.parse(saved) as ProjectEventState,
-    });
-  } catch {
-    dispatch({
-      type: 'restore',
-      projectId,
-      state: initialProjectEventState,
-    });
-  }
+  dispatch({
+    type: 'restore',
+    projectId,
+    state: readSavedState(projectId),
+  });
 }, [storageStateKey, projectId]);
 
 useEffect(() => {
@@ -360,7 +361,7 @@ useEffect(() => {
       'tool.finished',
       'build.created',
       'build.updated',
-      'deployment.updated',
+      'project.updated',
       'turn.completed',
       'turn.failed',
       'turn.cancelled',
@@ -416,5 +417,5 @@ dispatch(projectEvent);
     return () => { cancelled = true; };
   }, [projectId]);
 
-  return { ...state, connection, historyError, reconnect: () => { setHistoryError(null); setRetry(value => value + 1); }, addMessage: (message: Message) => dispatch({ type: 'message', message }) };
+  return { ...state, connection, historyError, addBuild: (build: Build) => dispatch({ type: 'build', build }), reconnect: () => { setHistoryError(null); setRetry(value => value + 1); }, addMessage: (message: Message) => dispatch({ type: 'message', message }) };
 }

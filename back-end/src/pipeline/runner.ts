@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import type { EventKind, EventPayloads, ProgressCategory, TurnError } from '@cdk/contract';
+import { join } from 'node:path';
+import type { AgentSettings, BuildSuggestion, EventKind, EventPayloads, ProgressCategory, TurnError } from '@cdk/contract';
 import type { AgentEvent, AgentSession, TurnErrorCode, TurnInput, TurnLimits, TurnResult } from '../agent/AgentDriver.js';
+import { restoredVersionNote } from '../agent/instructions.js';
+import type { FilesRepo } from '../db/files.js';
 import type { MessagesRepo } from '../db/messages.js';
+import type { ProjectsRepo } from '../db/projects.js';
 import type { Turn } from '../db/schema.js';
 import type { FinishedTurnDetails, FinishTurnInput, RunningTurn, TurnsRepo } from '../db/turns.js';
 import { WorkspaceMissing } from '../errors.js';
 import { log } from '../log.js';
 import type { BuildService } from '../services/builds.js';
+import type { SettingsService } from '../services/settings.js';
+import { attachmentFor } from '../services/files.js';
 import type { WorkspaceService } from '../services/workspaces.js';
 import type { EventService } from './events.js';
 import type { SessionService } from './sessions.js';
+import type { SuggestionStore } from './suggestions.js';
 
 export type RunnerErrorCode = TurnErrorCode | 'workspace_missing' | 'interrupted' | 'internal_error';
 
@@ -17,7 +24,7 @@ export type RunnerErrorCode = TurnErrorCode | 'workspace_missing' | 'interrupted
 export const TURN_ERRORS: Record<RunnerErrorCode, Omit<TurnError, 'code'>> = {
   agent_error: { message: 'The agent stopped with an error before it finished.', nextStep: 'send_again' },
   agent_signed_out: { message: "The agent isn't signed in, or its account can't be used.", nextStep: 'sign_in' },
-  agent_billing: { message: "The agent's account has a billing or account problem.", nextStep: 'sign_in' },
+  agent_billing: { message: "The agent's account has a billing or account problem.", nextStep: 'try_later' },
   agent_busy: { message: "The agent's account is busy or has reached its usage limit.", nextStep: 'try_later' },
   agent_unrestricted: { message: "The agent started with tools or skills CDK doesn't allow, so the request didn't run.", nextStep: 'try_later' },
   max_steps_exceeded: { message: 'The request needed more steps than allowed.', nextStep: 'smaller_request' },
@@ -30,12 +37,18 @@ export const TURN_ERRORS: Record<RunnerErrorCode, Omit<TurnError, 'code'>> = {
 };
 
 export interface RunnerDeps {
-  turns: Pick<TurnsRepo, 'start' | 'finish' | 'failActive'>;
+  turns: Pick<TurnsRepo, 'start' | 'cancelQueued' | 'finish' | 'failActive'>;
   messages: Pick<MessagesRepo, 'get' | 'create'>;
   events: Pick<EventService, 'append'>;
-  sessions: SessionService;
-  workspaces: Pick<WorkspaceService, 'hashOutput'>;
-  builds: Pick<BuildService, 'create' | 'latest'>;
+  sessions: Pick<SessionService, 'acquire' | 'release' | 'close'>;
+  files: Pick<FilesRepo, 'findInProject'>;
+  workspaces: Pick<WorkspaceService, 'hashOutput' | 'pathFor'>;
+  builds: Pick<BuildService, 'create' | 'latest' | 'canBuild'>;
+  /** Where the agent's `record_suggestions` calls leave the suggestions for the request's build. */
+  suggestions: Pick<SuggestionStore, 'take'>;
+  projects: Pick<ProjectsRepo, 'getById'>;
+  /** The project owner's model and effort, read when each turn starts. */
+  settings: Pick<SettingsService, 'get'>;
   /** The caps on every turn. */
   turnLimits: TurnLimits;
 }
@@ -48,6 +61,10 @@ export interface Runner {
    * turn and reported through the event stream.
    */
   executeTurn(turnId: string): Promise<void>;
+  /** Cancels a `queued` or `running` turn, and does nothing for any other. */
+  cancel(turnId: string): void;
+  /** Cancels every running turn and resolves once each has ended. */
+  cancelAll(): Promise<void>;
   /** Fails every `queued` or `running` turn with code `interrupted`. Call once at startup, after the back end holds its port and before it handles a request. */
   failInterrupted(): void;
 }
@@ -94,7 +111,21 @@ export function createRunner(deps: RunnerDeps): Runner {
     const message = deps.messages.get(turn.messageId);
     if (!message) throw new Error(`Turn ${turn.id} has no instructor message ${turn.messageId}`);
     const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
-    return { text, attachments: [] };
+    const fileIds = message.content.flatMap((block) => (block.type === 'file' ? [block.fileId] : []));
+    const files = new Map(deps.files.findInProject(turn.projectId, fileIds).map((file) => [file.id, file]));
+    const filesDir = join(deps.workspaces.pathFor(turn.projectId), 'files');
+    const attachments = fileIds.flatMap((id) => {
+      const file = files.get(id);
+      return file ? [attachmentFor(file, filesDir)] : [];
+    });
+    return { text, attachments };
+  }
+
+  /** CDK's note for a turn that starts while `out/`, whose hash is `outputHash`, still holds the version the instructor restored. */
+  function restoreNote(turn: Turn, outputHash: string): string | undefined {
+    const latest = deps.builds.latest(turn.projectId);
+    if (!latest || latest.restoredFromVersion === null || latest.outputHash !== outputHash) return undefined;
+    return restoredVersionNote({ version: latest.version, restoredFromVersion: latest.restoredFromVersion });
   }
 
   /**
@@ -157,12 +188,26 @@ export function createRunner(deps: RunnerDeps): Runner {
     }
   }
 
+  /** The model and effort of the project's owner, which the turn runs on to its end. */
+  function ownerSettings(turn: Turn): AgentSettings {
+    const project = deps.projects.getById(turn.projectId);
+    if (!project) throw new Error(`Turn ${turn.id} has no project ${turn.projectId}`);
+    return deps.settings.get(project.ownerId);
+  }
+
   /** Sends the request and reports the agent's progress, failing any tool call left unfinished when the agent's events end. On a thrown error the turn's agent work is aborted. */
-  async function converse(turn: Turn, session: AgentSession, input: TurnInput, replyId: string, feed: StatusFeed): Promise<Conversation> {
-    const controller = new AbortController();
+  async function converse(
+    turn: Turn,
+    session: AgentSession,
+    input: TurnInput,
+    settings: AgentSettings,
+    replyId: string,
+    feed: StatusFeed,
+    controller: AbortController,
+  ): Promise<Conversation> {
     const replies: StreamedReply[] = [{ id: replyId, text: '' }];
     try {
-      const agentTurn = session.send(input, deps.turnLimits, controller.signal);
+      const agentTurn = session.send(input, settings, deps.turnLimits, controller.signal);
       for await (const event of agentTurn.events) {
         if (event.kind === 'message_start' && replies.at(-1)!.text !== '') {
           replies.push({ id: randomUUID(), text: '' });
@@ -180,11 +225,18 @@ export function createRunner(deps: RunnerDeps): Runner {
   }
 
   /** Acquires the project's session for the conversation, then releases it after a completed result and closes it otherwise. */
-  async function converseInSession(turn: Turn, input: TurnInput, replyId: string, feed: StatusFeed): Promise<Conversation> {
+  async function converseInSession(
+    turn: Turn,
+    input: TurnInput,
+    settings: AgentSettings,
+    replyId: string,
+    feed: StatusFeed,
+    controller: AbortController,
+  ): Promise<Conversation> {
     const session = await deps.sessions.acquire(turn.projectId);
     let conversation: Conversation | undefined;
     try {
-      conversation = await converse(turn, session, input, replyId, feed);
+      conversation = await converse(turn, session, input, settings, replyId, feed, controller);
       return conversation;
     } finally {
       if (conversation?.result.status === 'completed') {
@@ -197,24 +249,31 @@ export function createRunner(deps: RunnerDeps): Runner {
     }
   }
 
-  /** Builds the output when it differs from the latest build's, or from `startHash` before the project's first build. */
-  async function buildIfChanged(turn: Turn, startHash: string, feed: StatusFeed): Promise<void> {
+  /**
+   * Builds the output, with `suggestions`, when it can be built and differs
+   * from the latest build's, or from `startHash` before the project's first build.
+   */
+  async function buildIfChanged(turn: Turn, startHash: string, feed: StatusFeed, suggestions: BuildSuggestion[]): Promise<void> {
     const outputHash = await deps.workspaces.hashOutput(turn.projectId);
     const latest = deps.builds.latest(turn.projectId);
     if (outputHash === (latest ? latest.outputHash : startHash)) return;
+    if (!(await deps.builds.canBuild(turn.projectId))) return;
     feed.status('Checking your build', 'checking');
-    await deps.builds.create(turn.projectId, turn.id);
+    await deps.builds.create(turn.projectId, { turnId: turn.id, suggestions });
   }
 
-  async function run(turn: RunningTurn): Promise<FinishTurnInput> {
+  async function run(turn: RunningTurn, controller: AbortController): Promise<FinishTurnInput> {
     append(turn, 'turn.started', { turnId: turn.id, startedAt: turn.startedAt });
-    turnLog(turn).info('Turn started');
+    const settings = ownerSettings(turn);
+    turnLog(turn).info({ settings }, 'Turn started');
     const startHash = await deps.workspaces.hashOutput(turn.projectId);
-    const input = instructorInput(turn);
+    const input: TurnInput = { ...instructorInput(turn), note: restoreNote(turn, startHash) };
     turnLog(turn).debug({ messageId: turn.messageId, text: input.text }, 'Instructor message');
     let replyId: string = randomUUID();
     const feed = statusFeed(turn);
-    const { result, replies } = await converseInSession(turn, input, replyId, feed);
+    deps.suggestions.take(turn.projectId);
+    const { result, replies } = await converseInSession(turn, input, settings, replyId, feed, controller);
+    const suggestions = deps.suggestions.take(turn.projectId);
 
     if (result.status === 'cancelled') return { status: 'cancelled', usage: result.usage };
     if (result.status === 'failed') {
@@ -243,7 +302,7 @@ export function createRunner(deps: RunnerDeps): Runner {
       }
     }
     try {
-      await buildIfChanged(turn, startHash, feed);
+      await buildIfChanged(turn, startHash, feed, suggestions);
     } catch (err) {
       return failure(turn, thrownCode(err), err, { usage: result.usage, replyId });
     }
@@ -267,21 +326,52 @@ export function createRunner(deps: RunnerDeps): Runner {
     }
   }
 
+  async function runToEnd(turn: RunningTurn, controller: AbortController): Promise<void> {
+    let outcome: FinishTurnInput;
+    try {
+      outcome = await run(turn, controller);
+    } catch (err) {
+      outcome = failure(turn, thrownCode(err), err);
+    }
+    finish(turn, outcome);
+  }
+
+  const running = new Map<string, { controller: AbortController; ended: Promise<void> }>();
+
   return {
     async executeTurn(turnId) {
       try {
         const turn = deps.turns.start(turnId);
         if (!turn) return;
-        let outcome: FinishTurnInput;
+        const controller = new AbortController();
+        const ended = runToEnd(turn, controller);
+        running.set(turnId, { controller, ended });
         try {
-          outcome = await run(turn);
-        } catch (err) {
-          outcome = failure(turn, thrownCode(err), err);
+          await ended;
+        } finally {
+          running.delete(turnId);
         }
-        finish(turn, outcome);
       } catch (err) {
         log.error({ turnId, err }, 'Failed to run the turn');
       }
+    },
+
+    cancel(turnId) {
+      const turn = running.get(turnId);
+      if (turn) {
+        turn.controller.abort();
+        return;
+      }
+      const cancelled = deps.turns.cancelQueued(turnId);
+      if (!cancelled) return;
+      turnLog(cancelled).info('Turn cancelled');
+      append(cancelled, 'turn.cancelled', { turnId });
+    },
+
+    async cancelAll() {
+      const turns = [...running.values()];
+      for (const { controller } of turns) controller.abort();
+      await Promise.allSettled(turns.map(({ ended }) => ended));
     },
 
     failInterrupted() {

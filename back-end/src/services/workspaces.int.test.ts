@@ -12,18 +12,26 @@ import {
 
 
 type CpFn = typeof import('node:fs/promises').cp;
+type RenameFn = typeof import('node:fs/promises').rename;
 
 // `node:fs/promises`'s namespace can't be spied on directly in ESM ("Cannot
-// redefine property"), so the mock factory below routes `cp` through this
-// swappable box, which tests point at a fake implementation and restore
-// afterwards.
+// redefine property"), so the mock factory below routes `cp` and `rename`
+// through these swappable boxes, which tests point at a fake implementation
+// and restore afterwards.
 const cpControl = vi.hoisted(() => ({ impl: undefined as unknown as CpFn, original: undefined as unknown as CpFn }));
+const renameControl = vi.hoisted(() => ({ impl: undefined as unknown as RenameFn, original: undefined as unknown as RenameFn }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   cpControl.original = actual.cp;
   cpControl.impl = actual.cp;
-  return { ...actual, cp: ((...args) => cpControl.impl(...args)) as CpFn };
+  renameControl.original = actual.rename;
+  renameControl.impl = actual.rename;
+  return {
+    ...actual,
+    cp: ((...args) => cpControl.impl(...args)) as CpFn,
+    rename: ((...args) => renameControl.impl(...args)) as RenameFn,
+  };
 });
 
 describe('workspace service', () => {
@@ -39,6 +47,7 @@ describe('workspace service', () => {
 
   afterEach(async () => {
     cpControl.impl = cpControl.original;
+    renameControl.impl = renameControl.original;
     await fs.rm(dataDir, { recursive: true, force: true });
   });
 
@@ -48,7 +57,7 @@ describe('workspace service', () => {
 
   describe('create', () => {
     it('provisions files/, out/ with the SCORM starter, and a sibling builds/ dir, and nothing else', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const workspaceDir = workspaces.pathFor(projectId);
 
       expect((await fs.stat(join(workspaceDir, 'files'))).isDirectory()).toBe(true);
@@ -66,7 +75,7 @@ describe('workspace service', () => {
     });
 
     it('never writes agent-specific files', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const workspaceDir = workspaces.pathFor(projectId);
 
       await expect(fs.access(join(workspaceDir, 'CLAUDE.md'))).rejects.toThrow();
@@ -86,7 +95,7 @@ describe('workspace service', () => {
         return realCp(...args);
       };
 
-      await expect(workspaces.create(projectId)).resolves.toBeUndefined();
+      await expect(workspaces.create(projectId, 'scorm')).resolves.toBeUndefined();
       expect(calls).toBeGreaterThan(1);
     });
 
@@ -99,7 +108,7 @@ describe('workspace service', () => {
         throw err;
       };
 
-      await expect(workspaces.create(projectId)).rejects.toMatchObject({ code: 'EBUSY' });
+      await expect(workspaces.create(projectId, 'scorm')).rejects.toMatchObject({ code: 'EBUSY' });
       expect(calls).toBe(LOCK_RETRY_ATTEMPTS);
     });
 
@@ -112,14 +121,14 @@ describe('workspace service', () => {
         throw err;
       };
 
-      await expect(workspaces.create(projectId)).rejects.toMatchObject({ code: 'ENOSPC' });
+      await expect(workspaces.create(projectId, 'scorm')).rejects.toMatchObject({ code: 'ENOSPC' });
       expect(calls).toBe(1);
     });
   });
 
   describe('remove', () => {
     it('removes the workspace and builds, and does nothing for a project with no directory', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       await workspaces.copyOutput(projectId, '1');
 
       await workspaces.remove(projectId);
@@ -129,9 +138,23 @@ describe('workspace service', () => {
     });
   });
 
+  describe('projectIds', () => {
+    it('lists each project directory and leaves out files', async () => {
+      await workspaces.create('proj-1', 'scorm');
+      await workspaces.create('proj-2', null);
+      await fs.writeFile(join(dataDir, 'projects', 'stray.txt'), 'not a project');
+
+      expect((await workspaces.projectIds()).sort()).toEqual(['proj-1', 'proj-2']);
+    });
+
+    it('is empty before any project exists', async () => {
+      expect(await workspaces.projectIds()).toEqual([]);
+    });
+  });
+
   describe('locate', () => {
     it('returns the workspace path once it is provisioned', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       await expect(workspaces.locate(projectId)).resolves.toBe(workspaces.pathFor(projectId));
     });
 
@@ -146,14 +169,14 @@ describe('workspace service', () => {
     });
 
     it('is stable across calls when out/ is unchanged', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const first = await workspaces.hashOutput(projectId);
       const second = await workspaces.hashOutput(projectId);
       expect(second).toBe(first);
     });
 
     it('changes when a file under out/ is edited', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const outDir = join(workspaces.pathFor(projectId), 'out');
       const before = await workspaces.hashOutput(projectId);
 
@@ -164,7 +187,7 @@ describe('workspace service', () => {
     });
 
     it('changes when a file is added under out/', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const outDir = join(workspaces.pathFor(projectId), 'out');
       const before = await workspaces.hashOutput(projectId);
 
@@ -174,7 +197,7 @@ describe('workspace service', () => {
     });
 
     it('changes when a file is deleted under out/', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const outDir = join(workspaces.pathFor(projectId), 'out');
       const before = await workspaces.hashOutput(projectId);
 
@@ -184,7 +207,7 @@ describe('workspace service', () => {
     });
 
     it('changes when a file under out/ is renamed', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const outDir = join(workspaces.pathFor(projectId), 'out');
       const before = await workspaces.hashOutput(projectId);
 
@@ -200,7 +223,7 @@ describe('workspace service', () => {
     });
 
     it('copies out/ into builds/<version>/, containing only the generated output', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const dest = await workspaces.copyOutput(projectId, '1');
 
       expect(dest).toBe(join(dataDir, 'projects', projectId, 'builds', '1'));
@@ -211,7 +234,7 @@ describe('workspace service', () => {
     });
 
     it('is unaffected by later edits to the workspace', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       const dest = await workspaces.copyOutput(projectId, '1');
       const originalContent = await fs.readFile(join(dest, 'index.html'), 'utf8');
 
@@ -222,10 +245,70 @@ describe('workspace service', () => {
     });
 
     it('refuses to overwrite an existing build version', async () => {
-      await workspaces.create(projectId);
+      await workspaces.create(projectId, 'scorm');
       await workspaces.copyOutput(projectId, '1');
 
       await expect(workspaces.copyOutput(projectId, '1')).rejects.toThrow(BuildVersionExists);
+    });
+  });
+
+  describe('restoreOutput', () => {
+    const outDir = () => join(workspaces.pathFor(projectId), 'out');
+    const outFile = (name: string) => join(outDir(), name);
+
+    /** A project whose build 1 holds `notes.txt` as "built" and a QA report, with `out/` changed since. */
+    async function builtThenChanged(): Promise<void> {
+      await workspaces.create(projectId, 'scorm');
+      await fs.writeFile(outFile('notes.txt'), 'built');
+      const buildDir = await workspaces.copyOutput(projectId, '1');
+      await fs.writeFile(join(buildDir, 'qa.json'), '{}');
+      await fs.writeFile(outFile('notes.txt'), 'changed');
+      await fs.writeFile(outFile('draft.txt'), 'not built');
+    }
+
+    function failure(code: string): NodeJS.ErrnoException {
+      return Object.assign(new Error(code), { code });
+    }
+
+    it("replaces out/ with the build's files, without its QA report, and leaves no scratch directory", async () => {
+      await builtThenChanged();
+
+      await workspaces.restoreOutput(projectId, '1');
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('built');
+      const restored = await fs.readdir(outDir());
+      expect(restored).toContain('imsmanifest.xml');
+      expect(restored).not.toContain('draft.txt');
+      expect(restored).not.toContain('qa.json');
+      expect((await fs.readdir(join(dataDir, 'projects', projectId))).sort()).toEqual(['builds', 'workspace']);
+    });
+
+    it('leaves out/ as it was when the copy fails partway', async () => {
+      await builtThenChanged();
+      const realCp = cpControl.original;
+      cpControl.impl = async (source, destination, options) => {
+        await realCp(source, destination, { ...options, filter: (path) => !path.endsWith('notes.txt') });
+        throw failure('ENOSPC');
+      };
+
+      await expect(workspaces.restoreOutput(projectId, '1')).rejects.toMatchObject({ code: 'ENOSPC' });
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('changed');
+      expect(await fs.readFile(outFile('draft.txt'), 'utf8')).toBe('not built');
+    });
+
+    it('puts the output back when the restored files cannot be swapped in', async () => {
+      await builtThenChanged();
+      const realRename = renameControl.original;
+      renameControl.impl = async (from, to) => {
+        if (String(from).endsWith('restored')) throw failure('EIO');
+        await realRename(from, to);
+      };
+
+      await expect(workspaces.restoreOutput(projectId, '1')).rejects.toMatchObject({ code: 'EIO' });
+
+      expect(await fs.readFile(outFile('notes.txt'), 'utf8')).toBe('changed');
+      expect(await fs.readFile(outFile('draft.txt'), 'utf8')).toBe('not built');
     });
   });
 });

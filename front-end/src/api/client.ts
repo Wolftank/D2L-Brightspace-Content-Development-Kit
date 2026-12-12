@@ -1,11 +1,18 @@
 import type {
   BuildResponse,
+  RestoreBuildResponse,
+  FileListResponse,
+  UploadFileResponse,
   CreateProjectRequest,
   CreateProjectResponse,
+  MeResponse,
   MessageHistoryResponse,
   ProjectResponse,
+  ProjectListResponse,
   SendMessageRequest,
   SendMessageResponse,
+  UpdateProjectRequest,
+  UpdateProjectResponse,
 } from '@cdk/contract';
 
 import { readFailure } from './failure';
@@ -23,7 +30,7 @@ export class ApiError extends Error {
   }
 }
 
-async function json<T>(url: string, init: RequestInit = {}): Promise<T> {
+async function request(url: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(url, init);
@@ -36,11 +43,35 @@ async function json<T>(url: string, init: RequestInit = {}): Promise<T> {
     const failure = readFailure(body?.error);
     throw new ApiError(body?.error?.code ?? 'request_failed', failure.message, undefined, failure.nextStep);
   }
-  return response.json() as Promise<T>;
+  return response;
+}
+
+async function json<T>(url: string, init?: RequestInit): Promise<T> {
+  return (await request(url, init)).json() as Promise<T>;
+}
+
+export function getMe(): Promise<MeResponse> {
+  return json('/api/me');
+}
+
+export async function startAgentSignIn(): Promise<void> {
+  await request('/api/agent/sign-in', { method: 'POST' });
+}
+
+export async function cancelTurn(turnId: string): Promise<void> {
+  await request('/api/turns/' + encodeURIComponent(turnId) + '/cancel', { method: 'POST' });
 }
 
 export function createProject(input: CreateProjectRequest): Promise<CreateProjectResponse> {
   return json('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+}
+
+export function updateProject(projectId: string, input: UpdateProjectRequest): Promise<UpdateProjectResponse> {
+  return json('/api/projects/' + encodeURIComponent(projectId), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+}
+
+export async function deleteProject(projectId: string): Promise<void> {
+  await request('/api/projects/' + encodeURIComponent(projectId), { method: 'DELETE' });
 }
 
 export function getProject(projectId: string): Promise<ProjectResponse> {
@@ -68,3 +99,21 @@ export function getMessages(projectId: string, cursor?: string): Promise<Message
   return json('/api/projects/' + projectId + '/messages' + query);
 }
 
+
+export function listProjects(): Promise<ProjectListResponse> {
+  return json('/api/projects');
+}
+
+export function uploadProjectFile(projectId: string, file: File): Promise<UploadFileResponse> {
+  const body = new FormData();
+  body.set('file', file);
+  return json('/api/projects/' + encodeURIComponent(projectId) + '/files', { method: 'POST', body });
+}
+
+export function listProjectFiles(projectId: string): Promise<FileListResponse> {
+  return json('/api/projects/' + encodeURIComponent(projectId) + '/files');
+}
+
+export function restoreBuild(buildId: string): Promise<RestoreBuildResponse> {
+  return json('/api/builds/' + encodeURIComponent(buildId) + '/restore', { method: 'POST' });
+}

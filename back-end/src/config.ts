@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import type { TurnLimits } from './agent/AgentDriver.js';
-import { AGENT_DRIVERS, AGENT_EFFORTS, type AgentSettings } from './agent/drivers.js';
+import { AGENT_DRIVERS, type DriverName } from './agent/drivers.js';
 import { LOG_LEVELS, type LogLevel } from './log.js';
 
 /** `back-end/`, resolved from this file's own location so it never depends on the working directory. */
@@ -20,7 +20,8 @@ export interface Config {
   port: number;
   /** Where the database, workspaces, and builds are stored. Always absolute. */
   dataDir: string;
-  agent: AgentSettings;
+  /** The agent that runs turns. */
+  driver: DriverName;
   /** The caps on every turn the agent runs. */
   turnLimits: Required<TurnLimits>;
   /** The origin the app is opened at, and the only one that may frame the preview. */
@@ -41,7 +42,7 @@ export interface Config {
 const LOGGED_SETTINGS = {
   port: true,
   dataDir: true,
-  agent: true,
+  driver: true,
   turnLimits: true,
   appOrigin: true,
   previewOrigin: true,
@@ -85,8 +86,6 @@ function isOrigin(value: string): boolean {
 
 const settingsSchema = z.object({
   AGENT_DRIVER: z.enum(AGENT_DRIVERS, { error: `must be one of ${AGENT_DRIVERS.join(', ')}` }).default('claude'),
-  AGENT_MODEL: z.string().trim().min(1, 'must not be blank').optional(),
-  AGENT_EFFORT: z.enum(AGENT_EFFORTS, { error: `must be one of ${AGENT_EFFORTS.join(', ')}` }).optional(),
   AGENT_MAX_STEPS: z
     .string()
     .regex(/^\d+$/, STEPS_RULE)
@@ -140,7 +139,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     port: settings.PORT,
     dataDir: resolve(BACK_END_DIR, settings.DATA_DIR ?? defaultDataDir(env)),
-    agent: { driver: settings.AGENT_DRIVER, model: settings.AGENT_MODEL, effort: settings.AGENT_EFFORT },
+    driver: settings.AGENT_DRIVER,
     turnLimits: { maxSteps: settings.AGENT_MAX_STEPS, maxBudgetUsd: settings.AGENT_MAX_BUDGET_USD },
     appOrigin: settings.APP_ORIGIN,
     previewOrigin: `http://${PREVIEW_HOSTNAME}:${settings.PORT}`,

@@ -1,0 +1,45 @@
+import { readFile } from 'node:fs/promises';
+import { expect, test } from '@playwright/test';
+import JSZip from 'jszip';
+
+test('restore earlier output through B40 and continue building from the restored latest version', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto('/?new=1');
+  await page.getByLabel('Project title').fill('Restore real backend');
+  await page.getByLabel('What should students learn or do?').fill('Create a workplace safety quiz.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('article', { name: 'Ready to download' });
+  await expect(card).toContainText('Version 1', { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 20_000 });
+  const download = async () => {
+    const pending = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Download SCORM package' }).click();
+    const zip = await JSZip.loadAsync(await readFile(await (await pending).path()));
+    await page.getByRole('button', { name: 'Close instructions' }).click();
+    return zip.file('index.html')!.async('string');
+  };
+  const original = await download();
+  await page.getByLabel('Format', { exact: true }).selectOption('topic');
+  await page.getByRole('group', { name: 'Change format' }).getByRole('button', { name: 'Change format', exact: true }).click();
+  await page.getByLabel('Describe a change').fill('Rebuild this as a content topic.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(card).toContainText('Version 2', { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 20_000 });
+  await page.getByLabel('Version', { exact: true }).selectOption({ label: 'Version 1 · Ready' });
+  await page.getByLabel('Describe a change').fill('Preserve this draft');
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await page.getByRole('button', { name: 'Restore version 1', exact: true }).click();
+  await expect(card).toContainText('Version 3', { timeout: 20_000 });
+  await expect(card).toContainText('Restored from version 1');
+  await expect(page.getByLabel('Format', { exact: true })).toHaveValue('scorm');
+  expect(await download()).toBe(original);
+  await expect(page.getByLabel('Describe a change')).toHaveValue('Preserve this draft');
+  await page.getByLabel('Version', { exact: true }).selectOption({ label: 'Version 1 · Ready' });
+  await page.getByRole('button', { name: 'Restore this version' }).click();
+  await page.getByRole('button', { name: 'Restore version 1', exact: true }).click();
+  await expect(page.getByLabel('Version', { exact: true }).locator('option:checked')).toHaveText('Version 3 (latest) · Ready · restored from version 1');
+  await expect(page.getByLabel('Version', { exact: true }).locator('option')).toHaveCount(3);
+  await page.getByLabel('Describe a change').fill('[follow-up] Add a question.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(card).toContainText('Version 4', { timeout: 20_000 });
+});

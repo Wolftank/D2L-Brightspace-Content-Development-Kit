@@ -6,8 +6,8 @@ import JSZip from 'jszip';
 const TURN_TIMEOUT = 15_000;
 
 const QA_FINDING_EXPLANATIONS = [
-  'lesson_status is set to "completed" during load; D2L will lock the learner out after one attempt.',
-  'suspend_data can exceed 4000 characters; the tenant discards writes over 4096.',
+  'Students would only get one chance at a score.',
+  'D2L stores only a small amount of saved progress for each student.',
 ];
 
 /**
@@ -23,7 +23,7 @@ const FEED_WHILE_CHECKING = [
 ];
 
 async function submitRequest(page: Page, request: string) {
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('Cell division practice');
   await page.getByLabel('What should students learn or do?').fill(request);
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -33,8 +33,9 @@ function statusLines(page: Page) {
   return page.getByRole('log', { name: 'Build progress' }).getByRole('listitem');
 }
 
+/** The chat panel's connection notice, the one place a connection change is announced. */
 function connectionStatus(page: Page) {
-  return page.getByLabel('Request progress').getByRole('status');
+  return page.locator('.connection-notice').getByRole('status');
 }
 
 function buildCard(page: Page, heading: string) {
@@ -101,7 +102,7 @@ test('dropped connection: the feed says it is reconnecting, then carries on with
 
   await expect(connectionStatus(page)).toHaveText('Reconnecting to your request…');
   await expect(statusLines(page)).toHaveText(FEED_WHILE_CHECKING);
-  await expect(connectionStatus(page)).toHaveText('');
+  await expect(connectionStatus(page)).toHaveCount(0);
   await expect(buildCard(page, 'Ready to download')).toBeVisible({ timeout: TURN_TIMEOUT });
   await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
 });

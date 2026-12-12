@@ -1,12 +1,15 @@
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, AgentSession, TurnResult } from '../agent/AgentDriver.js';
 import type { CreateMessageInput } from '../db/messages.js';
-import type { Event, Message, Turn } from '../db/schema.js';
+import type { Event, File, Message, Project, Turn } from '../db/schema.js';
 import type { FinishTurnInput } from '../db/turns.js';
 import { WorkspaceMissing } from '../errors.js';
-import type { Build as ApiBuild } from '@cdk/contract';
+import type { Build as ApiBuild, BuildSuggestion } from '@cdk/contract';
 import type { AppendEventInput } from './events.js';
 import { createRunner, TURN_ERRORS, type RunnerDeps } from './runner.js';
+import type { BuildDetails } from '../services/builds.js';
+import { createSuggestionStore } from './suggestions.js';
 import { captureLog } from '../test/log.js';
 
 const INSTRUCTOR_MESSAGE: Message = {
@@ -21,12 +24,32 @@ const INSTRUCTOR_MESSAGE: Message = {
 
 const TURN_LIMITS = { maxSteps: 60, maxBudgetUsd: 10 };
 
+const SETTINGS = { model: 'claude-sonnet-5-5', effort: 'high' as const };
+
 const COMPLETED: TurnResult = {
   status: 'completed',
   sessionId: 'session-1',
   text: 'Built a five-question self-check.',
   usage: { inputTokens: 10, outputTokens: 20, costUsd: 0.5, steps: 3 },
 };
+
+const CRITERIA: BuildSuggestion = { framework: 'tilt', principle: 'Criteria', suggestion: 'Name what a strong answer includes.', reason: 'Students do better when they see the criteria first.' };
+const ENGAGEMENT: BuildSuggestion = { framework: 'udl', principle: 'Engagement', suggestion: 'Open with a real case.', reason: 'A relevant case recruits interest.' };
+
+/** A session whose turn records `suggestions` while it runs, then ends with `result`. */
+function suggestingSession(record: () => void, result: TurnResult): AgentSession {
+  return {
+    sessionId: null,
+    send: () => ({
+      events: (async function* () {
+        record();
+        yield { kind: 'text_delta' as const, text: 'Done.' };
+      })(),
+      result: Promise.resolve(result),
+    }),
+    close: async () => {},
+  };
+}
 
 function queuedTurn(id: string): Turn {
   return {
@@ -46,7 +69,7 @@ function scriptedSession(events: AgentEvent[], result: TurnResult | Promise<Turn
   const signals: AbortSignal[] = [];
   const session = {
     sessionId: null,
-    send: vi.fn((_input, _limits, signal: AbortSignal) => {
+    send: vi.fn((_input, _settings, _limits, signal: AbortSignal) => {
       signals.push(signal);
       return {
         events: (async function* () {
@@ -60,7 +83,7 @@ function scriptedSession(events: AgentEvent[], result: TurnResult | Promise<Turn
   return { session, signals };
 }
 
-function setup(options: { session?: AgentSession; hashes?: string[] } = {}) {
+function setup(options: { session?: AgentSession; hashes?: string[]; suggestions?: ReturnType<typeof createSuggestionStore> } = {}) {
   const turns = new Map([['turn-1', queuedTurn('turn-1')]]);
   const appended: AppendEventInput[] = [];
   const replies: CreateMessageInput[] = [];
@@ -80,6 +103,13 @@ function setup(options: { session?: AgentSession; hashes?: string[] } = {}) {
       finish: vi.fn((id: string, input: FinishTurnInput) => {
         finished.push({ id, input });
         return { ...turns.get(id)!, ...input };
+      }),
+      cancelQueued: vi.fn((id: string): Turn | undefined => {
+        const turn = turns.get(id);
+        if (!turn || turn.status !== 'queued') return undefined;
+        const cancelled = { ...turn, status: 'cancelled' as const, finishedAt: 3 };
+        turns.set(id, cancelled);
+        return cancelled;
       }),
       failActive: vi.fn((): Turn[] => []),
     },
@@ -101,12 +131,24 @@ function setup(options: { session?: AgentSession; hashes?: string[] } = {}) {
       release: vi.fn(),
       close: vi.fn(async () => {}),
     },
+    files: {
+      findInProject: vi.fn((_projectId: string, _ids: string[]): File[] => []),
+    },
     workspaces: {
       hashOutput: vi.fn(async () => hashes.shift() ?? 'after'),
+      pathFor: vi.fn((projectId: string) => `/data/projects/${projectId}/workspace`),
     },
     builds: {
       latest: vi.fn((): ApiBuild | undefined => undefined),
-      create: vi.fn(async (projectId: string, turnId?: string) => ({ projectId, turnId, status: 'ready' }) as ApiBuild),
+      canBuild: vi.fn(async () => true),
+      create: vi.fn(async (projectId: string, details?: BuildDetails) => ({ projectId, turnId: details?.turnId, status: 'ready' }) as ApiBuild),
+    },
+    suggestions: options.suggestions ?? createSuggestionStore(),
+    projects: {
+      getById: vi.fn((id: string) => (id === 'project-1' ? { id, ownerId: 'user-1' } as Project : undefined)),
+    },
+    settings: {
+      get: vi.fn((_userId: string) => SETTINGS),
     },
     turnLimits: TURN_LIMITS,
   } satisfies RunnerDeps;
@@ -147,9 +189,11 @@ describe('runner', () => {
     ]);
     expect(session.send).toHaveBeenCalledWith(
       { text: 'Build a self-check on mitosis', attachments: [] },
+      SETTINGS,
       TURN_LIMITS,
       expect.any(AbortSignal),
     );
+    expect(deps.settings.get).toHaveBeenCalledWith('user-1');
 
     const replyId = replies[0]!.id;
     expect(payloadsOf('turn.started')).toEqual([{ turnId: 'turn-1', startedAt: 2 }]);
@@ -162,11 +206,45 @@ describe('runner', () => {
     ]);
     expect(replies[0]).toMatchObject({ role: 'agent', content: [{ type: 'text', text: COMPLETED.text }], turnId: 'turn-1' });
 
-    expect(deps.builds.create).toHaveBeenCalledWith('project-1', 'turn-1');
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [] });
     expect(finished).toEqual([{ id: 'turn-1', input: { status: 'completed', usage: COMPLETED.usage, replyId } }]);
     expect(payloadsOf('turn.completed')).toEqual([{ turnId: 'turn-1', usage: COMPLETED.usage }]);
     expect(deps.sessions.release).toHaveBeenCalledOnce();
     expect(deps.sessions.close).not.toHaveBeenCalled();
+  });
+
+  it('builds with the suggestions recorded during the turn, dropping any left from before it', async () => {
+    const suggestions = createSuggestionStore();
+    suggestions.record('project-1', [ENGAGEMENT]);
+    const { deps, runner } = setup({ session: suggestingSession(() => suggestions.record('project-1', [CRITERIA]), COMPLETED), suggestions });
+
+    await runner.executeTurn('turn-1');
+
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [CRITERIA] });
+    expect(suggestions.take('project-1')).toEqual([]);
+  });
+
+  it('builds with no suggestions when the turn recorded none, even if an earlier turn left some', async () => {
+    const suggestions = createSuggestionStore();
+    suggestions.record('project-1', [ENGAGEMENT]);
+    const { deps, runner } = setup({ suggestions });
+
+    await runner.executeTurn('turn-1');
+
+    expect(deps.builds.create).toHaveBeenCalledWith('project-1', { turnId: 'turn-1', suggestions: [] });
+  });
+
+  it.each([
+    ['failed', { status: 'failed', sessionId: null, text: '', error: { code: 'agent_error', message: 'stopped' } }],
+    ['cancelled', { status: 'cancelled', sessionId: null, text: '' }],
+  ] as const)('drops the suggestions recorded in a %s turn', async (_status, result) => {
+    const suggestions = createSuggestionStore();
+    const { deps, runner } = setup({ session: suggestingSession(() => suggestions.record('project-1', [CRITERIA]), result), suggestions });
+
+    await runner.executeTurn('turn-1');
+
+    expect(deps.builds.create).not.toHaveBeenCalled();
+    expect(suggestions.take('project-1')).toEqual([]);
   });
 
   it('marks a failed tool call in its finished summary', async () => {
@@ -255,6 +333,15 @@ describe('runner', () => {
     expect(kinds()).toEqual(['turn.started', 'message.completed', 'turn.completed']);
   });
 
+  it('creates no build when the changed output cannot be built', async () => {
+    const { deps, runner } = setup({ hashes: ['before', 'after'] });
+    deps.builds.canBuild.mockResolvedValue(false);
+
+    await runner.executeTurn('turn-1');
+
+    expect(deps.builds.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['builds output an earlier turn left unbuilt', 'latest-build', ['same', 'same'], true],
     ['skips output that matches the latest build', 'after', ['before', 'after'], false],
@@ -265,6 +352,19 @@ describe('runner', () => {
     await runner.executeTurn('turn-1');
 
     expect(deps.builds.create).toHaveBeenCalledTimes(builds ? 1 : 0);
+  });
+
+  it.each([
+    ['tells the agent which version was restored while the output still holds it', 'restored', expect.stringContaining('restored version 2 of the activity, which CDK saved as version 6')],
+    ['sends no note once the output has changed', 'edited', undefined],
+  ])('after a restore, %s', async (_case, startHash, note) => {
+    const { session } = scriptedSession([], COMPLETED);
+    const { deps, runner } = setup({ session, hashes: [startHash, startHash] });
+    deps.builds.latest.mockReturnValue({ version: 6, restoredFromVersion: 2, outputHash: 'restored' } as ApiBuild);
+
+    await runner.executeTurn('turn-1');
+
+    expect(session.send.mock.calls[0]![0].note).toEqual(note);
   });
 
   it('completes the turn when its build fails QA', async () => {
@@ -364,6 +464,27 @@ describe('runner', () => {
     expect(finished[0]!.input.status).toBe('cancelled');
     expect(kinds()).toEqual(['turn.started', 'turn.cancelled']);
     expect(deps.sessions.close).toHaveBeenCalledOnce();
+  });
+
+  it('cancels a turn whose session is still opening, so its agent starts already stopped', async () => {
+    const { session, signals } = scriptedSession([], { status: 'cancelled', sessionId: null, text: '' });
+    const { deps, runner, finished } = setup({ session });
+    let openSession!: (value: AgentSession) => void;
+    const opening = new Promise<void>((acquiring) => {
+      deps.sessions.acquire.mockImplementation(() => {
+        acquiring();
+        return new Promise((resolve) => (openSession = resolve));
+      });
+    });
+
+    const ended = runner.executeTurn('turn-1');
+    await opening;
+    runner.cancel('turn-1');
+    openSession(session);
+    await ended;
+
+    expect(signals[0]!.aborted).toBe(true);
+    expect(finished[0]!.input.status).toBe('cancelled');
   });
 
   it('fails with workspace_missing before acquiring a session when the workspace is gone', async () => {
@@ -494,5 +615,47 @@ describe('runner', () => {
       { projectId: 'project-1', turnId: 'turn-1', kind: 'turn.failed', payload: { turnId: 'turn-1', error } },
       { projectId: 'project-1', turnId: 'turn-2', kind: 'turn.failed', payload: { turnId: 'turn-2', error } },
     ]);
+  });
+});
+
+describe('attachments', () => {
+  const file = (id: string, name: string, mime: File['mime']): File => ({ id, projectId: 'project-1', name, mime, size: 100, createdAt: 1 });
+
+  it("gives the agent the message's files in the order sent, a Word file as its text", async () => {
+    const { deps, runner } = setup();
+    deps.messages.get.mockReturnValue({
+      ...INSTRUCTOR_MESSAGE,
+      content: [
+        { type: 'text', text: 'Use these' },
+        { type: 'file', fileId: 'file-word' },
+        { type: 'text', text: 'please' },
+        { type: 'file', fileId: 'file-pdf' },
+        { type: 'file', fileId: 'file-image' },
+      ],
+    });
+    deps.files.findInProject.mockReturnValue([
+      file('file-pdf', 'field trip.pdf', 'application/pdf'),
+      file('file-image', 'diagram.png', 'image/png'),
+      file('file-word', 'lab rules.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    ]);
+
+    await runner.executeTurn('turn-1');
+
+    const filesDir = join('/data/projects/project-1/workspace', 'files');
+    expect(deps.files.findInProject).toHaveBeenCalledWith('project-1', ['file-word', 'file-pdf', 'file-image']);
+    const session = await deps.sessions.acquire.mock.results[0]!.value;
+    expect(session.send).toHaveBeenCalledWith(
+      {
+        text: 'Use these\nplease',
+        attachments: [
+          { path: join(filesDir, 'file-word.txt'), name: 'lab rules.docx', mime: 'text/plain' },
+          { path: join(filesDir, 'file-pdf.pdf'), name: 'field trip.pdf', mime: 'application/pdf' },
+          { path: join(filesDir, 'file-image.png'), name: 'diagram.png', mime: 'image/png' },
+        ],
+      },
+      SETTINGS,
+      TURN_LIMITS,
+      expect.any(AbortSignal),
+    );
   });
 });

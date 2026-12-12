@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('interface copy audit across empty, running, ready, guide, and failed states', async ({ page }, testInfo) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/');
+  await page.goto('/?new=1');
   await expect(page.getByRole('heading', { level: 1, name: 'Create an activity' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Design', exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Build', exact: true })).toBeVisible();
@@ -23,13 +23,14 @@ test('interface copy audit across empty, running, ready, guide, and failed state
   await page.getByLabel('Project title').fill('Cell division practice');
   await page.getByLabel('What should students learn or do?').fill('Create a practice quiz.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByText('Project:', { exact: true })).toBeVisible();
+  await expect(page.locator('.workspace-eyebrow')).toHaveText('Project');
   await expect(page.getByLabel('Request progress')).toContainText('Building from the SCORM starter');
   await expect(page.getByRole('button', { name: 'Working…' })).toBeDisabled();
   await expect(page.getByLabel('Describe a change')).toHaveAccessibleName('Describe a change');
   await expect(page.locator('label[for="request-text"]')).toHaveClass('sr-only');
   await page.screenshot({ path: testInfo.outputPath('running.png'), fullPage: true });
   await expect(page.getByRole('heading', { name: 'Ready to download' })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.workspace-eyebrow')).toHaveText('Project · SCORM package');
   await expect(page.getByText('Request complete', { exact: true })).toBeVisible();
   await expect(page.getByTitle('Interactive preview of build 1')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('ready.png'), fullPage: true });
@@ -39,7 +40,7 @@ test('interface copy audit across empty, running, ready, guide, and failed state
   await page.screenshot({ path: testInfo.outputPath('guide.png'), fullPage: true });
   await page.keyboard.press('Escape');
   await page.evaluate(() => sessionStorage.clear());
-  await page.goto('/');
+  await page.goto('/?new=1');
   await page.getByLabel('Project title').fill('Cell division practice');
   await page.getByLabel('What should students learn or do?').fill('[qa-fail] Create a practice quiz.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
