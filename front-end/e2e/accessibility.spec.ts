@@ -183,6 +183,28 @@ test.describe('build panel', () => {
   });
 });
 
+test.describe('errors and recovery', () => {
+  test('turn failed', async ({ page }) => {
+    await startRequest(page, '[turn-fail] Create a practice quiz.');
+    const chat = page.getByLabel('Conversation history');
+    await expect(chat).toContainText('The agent stopped before it finished.', { timeout: TURN_TIMEOUT });
+    await expect(chat.getByRole('button', { name: 'Send again' })).toBeVisible();
+    await expectAccessible(page, 'turn failed');
+  });
+
+  test('sign-in next step', async ({ page }) => {
+    await startRequest(page, '[sign_in] Create a practice quiz.');
+    await expect(page.getByLabel('Conversation history').getByRole('button', { name: 'Sign in to Claude' })).toBeVisible({ timeout: TURN_TIMEOUT });
+    await expectAccessible(page, 'sign-in next step');
+  });
+
+  test('connection lost', async ({ page }) => {
+    await startRequest(page, '[drop-lost] Create a practice quiz.');
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
+    await expectAccessible(page, 'connection lost');
+  });
+});
+
 test.describe('My projects', () => {
   test('the list', async ({ page }) => {
     await routeProjects(page);
