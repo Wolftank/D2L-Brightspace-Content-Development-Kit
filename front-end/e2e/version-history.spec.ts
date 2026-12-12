@@ -33,6 +33,8 @@ test('browse QA and ready versions, cancel, recover from restore errors, and res
   await expectAccessible(page, 'earlier ready version');
   await page.getByRole('button', { name: 'Restore this version' }).click();
   await expect(page.getByRole('group', { name: 'Restore version', exact: true })).toContainText("Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay.");
+  await expect(page.getByRole('button', { name: 'Restore version 1', exact: true })).toHaveAccessibleDescription("Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay.");
+  await expect(page.getByRole('button', { name: 'Restore this version' })).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(menu).toBeFocused();
   await expect(menu.locator('option')).toHaveCount(3);

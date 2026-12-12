@@ -37,11 +37,11 @@ export function VersionHistory({ builds, selected, latest, disabled, restoring, 
     <p role="status" aria-live="polite" aria-atomic="true">{earlier ? "You're viewing version " + selected.version + '. The latest is version ' + latest.version + '.' : 'Viewing latest version ' + latest.version + '.'}</p>
     {earlier && <>
       <button type="button" disabled={restoring} onClick={() => { choose(latest.id); menu.current?.focus(); }}>Back to latest</button>
-      {selected.status === 'ready' && <button type="button" disabled={disabled} onClick={() => setConfirming(selected.id)}>Restore this version</button>}
+      {selected.status === 'ready' && <button type="button" aria-expanded={confirming === selected.id} disabled={disabled} onClick={() => setConfirming(selected.id)}>Restore this version</button>}
     </>}
     {confirming === selected.id && earlier && <div role="group" aria-label="Restore version">
-      <p>{"Restore version " + selected.version + "? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay."}</p>
-      <button type="button" disabled={disabled} onClick={() => void restore()}>Restore version {selected.version}</button>
+      <p id="restore-version-warning">{"Restore version " + selected.version + "? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay."}</p>
+      <button type="button" aria-describedby="restore-version-warning" disabled={disabled} onClick={() => void restore()}>Restore version {selected.version}</button>
       <button type="button" disabled={restoring} onClick={() => { setConfirming(null); menu.current?.focus(); }}>Cancel</button>
     </div>}
     {restoring && <p role="status">Restoring version…</p>}
