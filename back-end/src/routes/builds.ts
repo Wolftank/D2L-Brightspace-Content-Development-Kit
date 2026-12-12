@@ -8,7 +8,7 @@ export function buildsRouter(deps: Deps): Router {
   const router = Router();
 
   router.get('/builds/:buildId', (req, res) => {
-    res.status(200).json({ build: deps.builds.get(req.user.id, req.params.buildId), deployments: [] } satisfies BuildResponse);
+    res.status(200).json({ build: deps.builds.get(req.user.id, req.params.buildId) } satisfies BuildResponse);
   });
 
   router.get('/builds/:buildId/download', async (req, res) => {

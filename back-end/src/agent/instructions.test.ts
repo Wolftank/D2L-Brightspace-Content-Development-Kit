@@ -22,7 +22,7 @@ describe('renderProjectInstructions', () => {
     expect(markdown).toContain('Fix errors you can address in out/ and check again');
     expect(markdown).toContain('do not claim a passing package');
     expect(markdown).toContain('checks the saved output again');
-    expect(markdown).toContain('in place of the skills\' standalone packaging and deployment steps');
+    expect(markdown).toContain('in place of the skills\' standalone packaging and upload steps');
     expect(markdown).toContain('alt text');
     expect(markdown).toContain('lang="en"');
     expect(markdown).toContain('headings follow a sequential order');

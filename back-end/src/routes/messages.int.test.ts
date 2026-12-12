@@ -94,7 +94,7 @@ describe('POST /api/projects/:projectId/messages', () => {
     expect(executeTurn).toHaveBeenCalledWith(turn.id);
   });
 
-  it('trims each text and ignores fields V1 does not take', async () => {
+  it('trims each text and ignores fields it does not take', async () => {
     const res = await post('project-1', {
       content: [{ type: 'text', text: '  Build a self-check on mitosis\n', fileId: 'file-1' }],
       role: 'agent',

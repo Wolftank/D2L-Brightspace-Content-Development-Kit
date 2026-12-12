@@ -448,7 +448,6 @@ function createProject(body: unknown): CreateProjectResponse {
     ownerId: user.id,
     title: input.title.trim(),
     avenue: input.avenue ?? null,
-    targetCourse: null,
     sessionId: null,
     createdAt: now,
     updatedAt: now,
@@ -677,7 +676,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 
   if (resource === 'me' && method === 'GET' && !id) {
     const signedOut = (req.headers.cookie ?? '').includes(SIGNED_OUT_COOKIE + '=1');
-    const body: MeResponse = { user, mode: 'local', agent: { name: 'stub', ok: !signedOut } };
+    const body: MeResponse = { user, agent: { name: 'stub', ok: !signedOut } };
     return sendJson(res, 200, body);
   }
   if (resource === 'settings' && !id) {
@@ -747,17 +746,49 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     throw new HttpError('turn_not_found');
   }
 
+  if (resource === 'builds' && id && sub === 'restore' && method === 'POST') {
+    const entry = builds.get(id);
+    if (!entry) throw new HttpError('build_not_found');
+    const { state, build: source } = entry;
+    if (state.activeTurn) throw new HttpError('turn_active');
+    if (source.status === 'failed') throw new HttpError('build_failed');
+    if (source.status !== 'ready') throw new HttpError('build_not_ready');
+    const latest = state.builds.at(-1);
+    if ((latest?.id === source.id && latest.avenue === state.project.avenue) || (latest?.restoredFromVersion === source.version && latest.avenue === state.project.avenue)) return sendJson(res, 200, { build: latest });
+    const build: Build = { ...structuredClone(source), id: randomUUID(), version: state.builds.length + 1, restoredFromVersion: source.version, turnId: null, createdAt: Date.now() };
+    state.builds.push(build); builds.set(build.id, { state, build });
+    if (state.project.avenue !== build.avenue) {
+      state.project.avenue = build.avenue; recordActivity(state);
+      append(state, 'project.updated', { project: { ...state.project } });
+    }
+    append(state, 'build.created', { build });
+    recordActivity(state);
+    return sendJson(res, 200, { build });
+  }
+
   if (resource === 'builds' && id && method === 'GET') {
     if (sub === 'download') return download(res, id);
     if (!sub) {
       const entry = builds.get(id);
       if (!entry) throw new HttpError('build_not_found');
-      const body: BuildResponse = { build: entry.build, deployments: [] };
+      const body: BuildResponse = { build: entry.build };
       return sendJson(res, 200, body);
     }
   }
 
   throw new HttpError('not_found');
+}
+
+/** Optional multi-version project for manually checking version history. */
+if (process.env.STUB_VERSION_HISTORY === '1') {
+  const { project } = createProject({ title: 'Version history example', avenue: 'scorm' });
+  const state = getProject(project.id);
+  for (let version = 1; version <= 3; version++) {
+    const passed = version !== 2;
+    const build: Build = { id: randomUUID(), projectId: project.id, version, avenue: 'scorm', status: passed ? 'ready' : 'failed', qa: { passed, findings: passed ? [] : FAILED_FINDINGS }, error: passed ? null : { code: 'qa_failed', message: 'The QA check found problems in this build.', nextStep: 'ask_for_fix' }, outputHash: 'example-' + version, suggestions: [], restoredFromVersion: null, turnId: null, createdAt: Date.now() };
+    state.builds.push(build); builds.set(build.id, { state, build });
+    append(state, 'build.created', { build });
+  }
 }
 
 const server = createServer((req, res) => {

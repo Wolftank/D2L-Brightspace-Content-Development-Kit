@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ProjectListResponse } from '@cdk/contract';
 import { App } from '../App';
 
-const project: Project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', targetCourse: null, sessionId: null, createdAt: 1, updatedAt: 1700000000000 };
+const project: Project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', sessionId: null, createdAt: 1, updatedAt: 1700000000000 };
 const list: ProjectListResponse = { items: [
   { project, latestBuild: { id: 'b1', version: 2, status: 'ready', createdAt: 2 } },
   { project: { ...project, id: 'p2', title: 'Older project', avenue: null, updatedAt: 1 }, latestBuild: null },

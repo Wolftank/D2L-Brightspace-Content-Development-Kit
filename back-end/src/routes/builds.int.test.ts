@@ -77,13 +77,13 @@ describe('build routes', () => {
   });
 
   describe('GET /api/builds/:buildId', () => {
-    it('returns the build with its QA report and no deployments', async () => {
+    it('returns the build with its QA report', async () => {
       const build = await builds.create('mine');
 
       const res = await request(createApp(deps)).get(`/api/builds/${build.id}`);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ build, deployments: [] });
+      expect(res.body).toEqual({ build });
       expect(res.body.build.qa.passed).toBe(true);
       expect(res.body.build.suggestions).toEqual([]);
     });

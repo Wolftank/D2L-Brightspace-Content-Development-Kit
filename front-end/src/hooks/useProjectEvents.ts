@@ -36,6 +36,7 @@ export interface ProjectEventState {
 
 type ProjectEventReducerAction =
   | ProjectEvent
+  | { type: 'build'; build: Build }
   | { type: 'message'; message: Message }
   | { type: 'history'; messages: ChatMessage[] }
   | {
@@ -82,6 +83,7 @@ export function projectEventReducer(
   action: ProjectEventReducerAction,
 ): ProjectEventState {
   if (!('kind' in action)) {
+    if (action.type === 'build') return { ...state, builds: updateBuilds(state.builds, action.build) };
     if (action.type === 'message') return { ...state, messages: mergeMessages(state.messages, [action.message]) };
     if (action.type === 'history') {
       const outcomes = { ...state.outcomes };
@@ -173,9 +175,6 @@ export function projectEventReducer(
         ...state,
         builds: updateBuilds(state.builds, event.payload.build),
       };
-
-    case 'deployment.updated':
-      return state;
 
     case 'turn.completed':
       return {
@@ -363,7 +362,6 @@ useEffect(() => {
       'build.created',
       'build.updated',
       'project.updated',
-      'deployment.updated',
       'turn.completed',
       'turn.failed',
       'turn.cancelled',
@@ -419,5 +417,5 @@ dispatch(projectEvent);
     return () => { cancelled = true; };
   }, [projectId]);
 
-  return { ...state, connection, historyError, reconnect: () => { setHistoryError(null); setRetry(value => value + 1); }, addMessage: (message: Message) => dispatch({ type: 'message', message }) };
+  return { ...state, connection, historyError, addBuild: (build: Build) => dispatch({ type: 'build', build }), reconnect: () => { setHistoryError(null); setRetry(value => value + 1); }, addMessage: (message: Message) => dispatch({ type: 'message', message }) };
 }

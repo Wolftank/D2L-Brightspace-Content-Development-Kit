@@ -88,20 +88,20 @@ describe('project routes', () => {
         ownerId: owner.id,
         title: 'Cell division practice',
         avenue: null,
-        targetCourse: null,
         sessionId: null,
       });
       const workspaceDir = await workspaces.locate(res.body.project.id);
       expect(await fs.readdir(join(workspaceDir, 'out'))).toEqual([]);
     });
 
-    it('accepts an explicit scorm avenue and ignores fields V1 does not take', async () => {
+    it('accepts an explicit scorm avenue and ignores any other field', async () => {
       const res = await request(app())
         .post('/api/projects')
-        .send({ title: 'Cell division practice', avenue: 'scorm', targetCourse: '12345' });
+        .send({ title: 'Cell division practice', avenue: 'scorm', note: 'Week 3' });
 
       expect(res.status).toBe(201);
-      expect(res.body.project).toMatchObject({ avenue: 'scorm', targetCourse: null });
+      expect(res.body.project).toMatchObject({ avenue: 'scorm' });
+      expect(res.body.project).not.toHaveProperty('note');
     });
 
     it('creates a content-topic project whose out/ holds exactly the content-topic starter', async () => {
@@ -214,7 +214,7 @@ describe('project routes', () => {
       const res = await request(app()).patch(`/api/projects/${projectId}`).send({ title: '  Cell division practice  ' });
 
       expect(res.status).toBe(200);
-      expect(res.body.project).toMatchObject({ id: projectId, title: 'Cell division practice', avenue: 'scorm', targetCourse: null });
+      expect(res.body.project).toMatchObject({ id: projectId, title: 'Cell division practice', avenue: 'scorm' });
       expect((await fs.readdir(outDir)).sort()).toEqual(before);
     });
 
@@ -244,7 +244,7 @@ describe('project routes', () => {
       ['a title of only spaces', { title: '   ' }],
       ['a title that is not text', { title: 42 }],
       ['a body with neither a title nor an avenue', {}],
-      ['a body with only a field V1 does not take', { targetCourse: '12345' }],
+      ['a body with only a field it does not take', { note: 'Week 3' }],
     ])('refuses %s with the validation envelope and keeps the old title', async (_case, body) => {
       const projectId = await create();
 

@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Avenue, BuildSummary, ProjectListItem } from '@cdk/contract';
+import type { Avenue, ProjectListItem } from '@cdk/contract';
 import { deleteProject, listProjects, updateProject } from '../api/client';
 import { ProjectWorkspace } from '../ProjectWorkspace';
 import { AppHeader } from './AppHeader';
 import { DeleteProject } from './DeleteProject';
 import { ProjectTitle } from './ProjectTitle';
 import { usePageTitle } from '../usePageTitle';
+import { BUILD_STATES } from '../buildStatus';
 import './projects.css';
 
 const FORMATS: Record<Avenue, string> = { scorm: 'SCORM', topic: 'Content topic', widget: 'Widget', external: 'External activity' };
-const BUILD_STATES: Record<BuildSummary['status'], string> = { checking: 'Being checked', ready: 'Ready', failed: 'QA needs attention' };
 
 export function ProjectList() {
   const [items, setItems] = useState<ProjectListItem[] | null>(null);
