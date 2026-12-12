@@ -9,7 +9,6 @@ export function meRouter(deps: Deps): Router {
     const probe = await deps.driver.probe();
     res.status(200).json({
       user: req.user,
-      mode: 'local',
       agent: { name: deps.driver.name, ok: probe.ok, detail: probe.detail },
     } satisfies MeResponse);
   });

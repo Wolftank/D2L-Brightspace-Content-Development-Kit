@@ -71,7 +71,7 @@ it('shows Content Topic download wording and Content Topic D2L instructions', ()
   expect(screen.getByRole('button', { name: 'Add to D2L instructions' })).toBeInTheDocument();
 });
 
-it('provides Content Topic deployment instructions in deploy.txt', () => {
+it('provides Content Topic upload instructions in deploy.txt', () => {
   render(<BuildDownload build={{ id: 'b2', version: 2, avenue: 'topic' }} />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Add to D2L instructions' }));

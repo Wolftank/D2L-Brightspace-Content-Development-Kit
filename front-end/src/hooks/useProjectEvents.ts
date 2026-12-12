@@ -176,9 +176,6 @@ export function projectEventReducer(
         builds: updateBuilds(state.builds, event.payload.build),
       };
 
-    case 'deployment.updated':
-      return state;
-
     case 'turn.completed':
       return {
         ...state,
@@ -365,7 +362,6 @@ useEffect(() => {
       'build.created',
       'build.updated',
       'project.updated',
-      'deployment.updated',
       'turn.completed',
       'turn.failed',
       'turn.cancelled',

@@ -275,8 +275,8 @@ describe('ClaudeAgentDriver, live SDK', () => {
   );
 
   it('refuses a Write outside the workspace', async () => {
-    // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:
-    // "`/` is workspace-relative"), so a path outside workspaceDir matches
+    // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md,
+    // "Permissions"), so a path outside workspaceDir matches
     // no allow rule under `dontAsk` and must be denied.
     const outsideDir = await mkdtemp(join(tmpdir(), 'cdk-claude-live-outside-'));
     const outsidePath = join(outsideDir, 'escaped.txt');

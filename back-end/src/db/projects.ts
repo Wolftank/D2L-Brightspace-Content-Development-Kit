@@ -11,7 +11,7 @@ export interface CreateProjectInput {
 
 export interface ProjectsRepo {
   create(input: CreateProjectInput): Project;
-  /** Scoped to `ownerId`, so hosted mode is a WHERE clause. Routes use this. */
+  /** Scoped to `ownerId`, so a route never reads another owner's project. Routes use this. */
   get(ownerId: string, id: string): Project | undefined;
   /** Unscoped lookup for pipeline code, which acts on a project a route has already authorized. */
   getById(id: string): Project | undefined;

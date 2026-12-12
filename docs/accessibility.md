@@ -1,8 +1,8 @@
 # Accessibility: WCAG 2.2 AA
 
-CDK's own interface against every WCAG 2.2 level A and AA criterion (F25, #214). The activities CDK builds are checked separately, by the kit's QA gate.
+This document records how CDK's own interface meets every WCAG 2.2 level A and AA criterion, and how each was checked. The activities CDK builds are checked separately, by the kit's QA gate.
 
-**Scope:** every screen and state of the installed app: the new project page with its format options and templates, the chat, the progress lines and working indicator, the build panel with QA findings, suggestions, the preview and the "Add to D2L" guide, My projects with rename, the Claude sign-in notice, and every error and recovery state. The settings panel (#207) is not in the app yet. Its scans and runs are added when it merges.
+**Scope:** every screen and state of the installed app: the new project page with its format options and templates, the chat, the progress lines and working indicator, the build panel with QA findings, suggestions, the preview and the "Add to D2L" guide, My projects with rename, the Claude sign-in notice, and every error and recovery state. The app has no settings panel yet; when one is added, it gets the same scans and runs.
 
 **How it is checked:**
 

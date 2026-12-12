@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Project as ApiProject, BuildableAvenue, BuildSummary, ProjectListResponse, ProjectResponse } from '@cdk/contract';
 import type { BuildsRepo } from '../db/builds.js';
 import type { ProjectsRepo } from '../db/projects.js';
-import type { Build, Project } from '../db/schema.js';
+import type { Build } from '../db/schema.js';
 import type { TurnsRepo } from '../db/turns.js';
 import type { Logger } from 'pino';
 import type { AgentDriver } from '../agent/AgentDriver.js';
@@ -87,7 +87,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
       const release = deps.claims.claim(id, 'creating');
       try {
         await deps.workspaces.create(id, avenue ?? null);
-        return toApi(deps.projects.create({ id, ownerId, title, avenue }));
+        return deps.projects.create({ id, ownerId, title, avenue });
       } catch (err) {
         await deps.workspaces.remove(id).catch((removeErr: unknown) => {
           log.error({ projectId: id, err: removeErr }, 'Failed to remove the workspace after project setup failed');
@@ -102,7 +102,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
       const project = deps.projects.get(ownerId, id);
       if (!project) throw new NotFound();
       return {
-        project: toApi(project),
+        project,
         builds: deps.builds.listByProject(id).map(toSummary),
         activeTurn: deps.turns.findActive(id),
       } satisfies ProjectResponse;
@@ -112,7 +112,7 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
       return {
         items: deps.projects.listByOwner(ownerId).map((project) => {
           const latest = deps.builds.latest(project.id);
-          return { project: toApi(project), latestBuild: latest ? toSummary(latest) : null };
+          return { project, latestBuild: latest ? toSummary(latest) : null };
         }),
       };
     },
@@ -123,8 +123,8 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
       const updated = deps.projects.setTitle(id, title);
       if (!updated) throw new NotFound();
       log.info({ projectId: id }, 'Project renamed');
-      deps.events.append({ projectId: id, kind: 'project.updated', payload: { project: toApi(updated) } });
-      return toApi(updated);
+      deps.events.append({ projectId: id, kind: 'project.updated', payload: { project: updated } });
+      return updated;
     },
 
     async delete(ownerId, id, logger) {
@@ -166,8 +166,4 @@ export function createProjectService(deps: ProjectServiceDeps): ProjectService {
 
 function toSummary({ id, version, status, createdAt }: Build): BuildSummary {
   return { id, version, status, createdAt };
-}
-
-export function toApi(project: Project): ApiProject {
-  return { ...project, targetCourse: null };
 }

@@ -1,7 +1,7 @@
 import type { AgentSettings, ModelOption, ProgressCategory } from '@cdk/contract';
 import type { z, ZodRawShape } from 'zod';
 
-export type AgentName = 'claude' | 'copilot' | 'scripted';
+export type AgentName = 'claude' | 'scripted';
 
 /**
  * Drives one agent on behalf of the session service and the runner.
@@ -71,7 +71,7 @@ export interface SessionRequest {
 
   /** Tools exposed to the agent, bound to this project and instructor. The
    *  agent may call every one of them; making that true for a given agent's
-   *  SDK is the driver's job (see that agent's section in docs/drivers.md). */
+   *  SDK is the driver's job (see docs/drivers.md). */
   tools: ToolServerSpec;
 }
 
