@@ -18,6 +18,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
 import { VersionHistory } from './VersionHistory';
 import { QaFindings } from './QaFindings';
+import { ReplyText } from './ReplyText';
 import { TemplatePicker } from './templates/TemplatePicker';
 import { usePageTitle } from './usePageTitle';
 
@@ -32,7 +33,7 @@ function messageFiles(message: Message) {
 /** Each format as a sentence names it. */
 const A_FORMAT: Record<BuildableAvenue, string> = { scorm: 'a SCORM package', topic: 'a content topic' };
 
-function BuildPanel({ build, history, projectAvenue, turn, statusLines, connection, outcome, disabled, onAskForFix, onSendAgain, onEdit, onNewProject }: {
+function BuildPanel({ build, history, projectAvenue, turn, statusLines, connection, disabled, onAskForFix, onSendAgain, onEdit, onNewProject }: {
   build: Build | null;
   history: React.ReactNode;
   /** The project's format, which a build made before a format change differs from. */
@@ -40,7 +41,6 @@ function BuildPanel({ build, history, projectAvenue, turn, statusLines, connecti
   turn: ProjectEventState['turn'];
   statusLines: ProjectEventState['statusLines'];
   connection: ConnectionStatus;
-  outcome?: string;
   disabled: boolean;
   onAskForFix: () => void;
   onSendAgain: () => void;
@@ -52,7 +52,6 @@ function BuildPanel({ build, history, projectAvenue, turn, statusLines, connecti
     {history}
     {turn.status === 'running' && turn.startedAt !== null && <WorkingIndicator startedAt={turn.startedAt} step={turn.currentStep} connection={connection} />}
     {statusLines.length > 0 && <StatusFeed lines={statusLines} turnId={turn.id} />}
-    {turn.status !== 'running' && turn.status !== 'idle' && <p className="turn-summary">{turn.status === 'completed' ? 'Request complete' : turn.status === 'cancelled' ? 'Request stopped.' : outcome}</p>}
     {!build ? <p className="empty">No build yet.</p> :
       <article className={`build-result build-${build.status}`} aria-labelledby="build-result-title">
         <p className="result-label">Version {build.version}</p>
@@ -117,7 +116,7 @@ function FormatSetting({ avenue, disabled, onChange }: {
       {BUILDABLE_AVENUES.map(value => <option key={value} value={value}>{FORMATS[value].name}</option>)}
     </select>
     {asking && <div className="format-confirm" role="group" aria-label="Change format">
-      <p role="status">{`Change to ${FORMATS[asking].name}? The activity starts over in that format. Work that isn't in a version yet is lost. Your earlier versions stay.`}</p>
+      <p role="status">{`Change to ${FORMATS[asking].name}? Your next request rebuilds the activity in that format. Your versions stay. Changes made since the latest version, for example by a request that was stopped, are lost.`}</p>
       <button type="button" disabled={disabled} onClick={() => void change(asking)}>Change format</button>
       <button type="button" className="format-keep" onClick={() => { setAsking(null); menu.current?.focus(); }}>Cancel</button>
     </div>}
@@ -327,7 +326,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
         <div ref={chatHistory} className="chat-history" hidden={!hasMessages} role="group" tabIndex={0} aria-label="Conversation history">
           {messages.map(message => <article className={`chat-message message-${message.role}`} key={message.id}>
             <p className="speaker">{message.role === 'instructor' ? 'You' : 'CDK'}</p>
-            <p>{messageText(message)}</p>
+            {message.role === 'agent' ? <ReplyText text={messageText(message)} /> : <p className="message-text">{messageText(message)}</p>}
             <AttachmentLabels items={Array.from(new Set(messageFiles(message).map(block => block.fileId)), id => ({ id, name: fileNames[id] ?? 'Attachment' }))} />
             {message.role === 'instructor' && message.turnId && outcomes[message.turnId]?.status === 'cancelled' &&
               <p className="stopped-request">Request stopped.</p>}
@@ -337,9 +336,9 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
                 onEdit={() => { setRequestText(message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')); messageBox.current?.focus(); }}
                 onNewProject={startNewProject} onAskForFix={askForFix} />}
           </article>)}
-          {streamingMessages.map(message => <article key={message.id} className="chat-message message-agent"><p className="speaker">CDK</p><p>{message.text}</p></article>)}
+          {streamingMessages.map(message => <article key={message.id} className="chat-message message-agent"><p className="speaker">CDK</p><ReplyText text={message.text} /></article>)}
         </div>
-        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{latestAgent ? `CDK: ${latestAgent.content.filter(block => block.type === 'text').map(block => block.text).join('')}` : ''}</div>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{latestAgent && <>CDK: <ReplyText text={messageText(latestAgent)} /></>}</div>
         {project && connection !== 'connected' && <div className="connection-notice"><p role="status">{connection === 'reconnecting' ? 'Reconnecting to your request…' : 'Connection lost. Try connecting again.'}</p>{connection === 'lost' && <button type="button" onClick={reconnect}>Try again</button>}</div>}
         {historyError && <div><p className="error" role="alert">Unable to load the conversation.</p><button type="button" onClick={reconnect}>Try loading the conversation again</button></div>}
         <div className={agent.ready ? 'sr-only' : 'sign-in-notice'} role="group" aria-label="Claude sign-in">
@@ -393,7 +392,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
           submitLock.current = true; setRestoring(true);
           try { const result = await restoreBuild(build.id); addBuild(result.build); setSelection(null); }
           finally { submitLock.current = false; setRestoring(false); }
-        }} />} projectAvenue={projectAvenue} turn={turn} statusLines={statusLines} connection={connection} outcome={outcomes[turn.id ?? '']?.message} disabled={cannotSend} onAskForFix={askForFix}
+        }} />} projectAvenue={projectAvenue} turn={turn} statusLines={statusLines} connection={connection} disabled={cannotSend} onAskForFix={askForFix}
         onSendAgain={() => { const original = messages.find(message => message.role === 'instructor' && message.turnId === selectedBuild?.turnId); if (original) void submitRequest(messageText(original), [], messageFiles(original)); }}
         onEdit={() => messageBox.current?.focus()} onNewProject={startNewProject} />
       <PreviewPanel build={viewingEarlier ? selectedBuild?.status === 'ready' ? selectedBuild : null : readyBuild} />

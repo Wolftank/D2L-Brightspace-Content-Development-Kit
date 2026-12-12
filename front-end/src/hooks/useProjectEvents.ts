@@ -31,7 +31,7 @@ export interface ProjectEventState {
   builds: Build[];
   updatedProject?: Project;
   messages: Message[];
-  outcomes: Record<string, { status: string; message?: string; failure?: Failure }>;
+  outcomes: Record<string, { status: string; failure?: Failure }>;
 }
 
 type ProjectEventReducerAction =
@@ -90,7 +90,7 @@ export function projectEventReducer(
       for (const message of action.messages) {
         if (message.turn && !outcomes[message.turn.id]) outcomes[message.turn.id] = {
           status: message.turn.status,
-          ...(message.turn.error ? { message: readFailure(message.turn.error).message, failure: readFailure(message.turn.error) } : {}),
+          ...(message.turn.error ? { failure: readFailure(message.turn.error) } : {}),
         };
       }
       return { ...state, messages: mergeMessages(state.messages, action.messages), streamingMessages: state.streamingMessages.filter(message => !action.messages.some(saved => saved.id === message.id)), outcomes };
@@ -186,14 +186,14 @@ export function projectEventReducer(
         },
         statusLines: [
           ...state.statusLines,
-          { seq: event.seq, text: 'Build complete' },
+          { seq: event.seq, text: 'Request complete' },
         ],
       };
 
     case 'turn.failed':
       return {
         ...state,
-        outcomes: { ...state.outcomes, [event.payload.turnId]: { status: 'failed', message: readFailure(event.payload.error).message, failure: readFailure(event.payload.error) } },
+        outcomes: { ...state.outcomes, [event.payload.turnId]: { status: 'failed', failure: readFailure(event.payload.error) } },
         turn: {
           id: event.payload.turnId,
           status: 'failed',

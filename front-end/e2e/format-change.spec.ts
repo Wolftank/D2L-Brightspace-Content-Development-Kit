@@ -18,7 +18,7 @@ test('the instructor changes the format of a built project and rebuilds it', asy
 
   await format.selectOption('topic');
   const confirmation = page.getByRole('group', { name: 'Change format' });
-  await expect(confirmation).toContainText("Change to Content topic? The activity starts over in that format. Work that isn't in a version yet is lost.");
+  await expect(confirmation).toContainText("Change to Content topic? Your next request rebuilds the activity in that format. Your versions stay. Changes made since the latest version, for example by a request that was stopped, are lost.");
   await expectAccessible(page, 'format change confirmation');
   await confirmation.getByRole('button', { name: 'Change format' }).click();
 

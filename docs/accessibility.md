@@ -75,7 +75,8 @@ Last run: 2026-12-06, CDK 0.2.0 installed from `CDK-Setup-0.2.0.exe` with the sc
 
 ## Open problems
 
-None open. Record each problem a run finds here, with its issue, until it is fixed.
+None open. Record each problem a run finds here until it is fixed.
+
 ## Version history screen reader check
 
 Checked on December 11, 2026 with NVDA 2026.3.2 (portable, add-ons disabled), Google Chrome 158.0.8127.108 and Windows build 19045. NVDA's actual debug speech output was inspected while navigating the live browser UI with NVDA commands and Tab, Shift+Tab, arrow keys, Enter and Escape. This was a screen reader run, in addition to the automated accessibility scans.

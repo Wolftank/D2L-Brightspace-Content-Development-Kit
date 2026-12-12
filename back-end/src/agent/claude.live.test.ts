@@ -704,9 +704,8 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
   describe('suggestions', () => {
     const assignments = join(import.meta.dirname, '__fixtures__', 'assignments');
-    const MARKDOWN = /\*\*|`|^#|^\s*([-*]|\d+\.)\s/m;
 
-    /** Runs a request to its end and checks it completed with a plain-text reply. */
+    /** Runs a request to its end and checks it completed. */
     async function request(session: AgentSession, text: string, attachments: TurnInput['attachments'] = []) {
       const turn = session.send({ text, attachments }, SETTINGS, { maxSteps: 60, maxBudgetUsd: 5 }, new AbortController().signal);
       const events = await drain(turn.events);
@@ -714,7 +713,6 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
       console.log(`Reply: ${result.text}`);
       console.log(`Usage: ${JSON.stringify(result.usage)}`);
       expect(result.error).toBeUndefined();
-      expect(result.text).not.toMatch(MARKDOWN);
       return { result, events };
     }
 

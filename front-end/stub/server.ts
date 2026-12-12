@@ -178,6 +178,14 @@ const REPLY_CHUNKS = [
   'The package passed the QA gate, so it is ready to download and upload to your course.',
 ];
 
+/** The reply to a message containing [markdown]: a heading, bold text, a list, code and a link. */
+const MARKDOWN_REPLY_CHUNKS = [
+  '## What I built\n\n',
+  'A practice quiz on **cell division** with ten questions.\n\n',
+  '- Students can retake it.\n- The best score goes to the gradebook.\n\n',
+  'The last question accepts `mitosis` or `meiosis`. See the [D2L guide](https://community.d2l.com/brightspace) for grading.',
+];
+
 /** Plays one turn's events over about seven seconds. */
 function runTurn(state: ProjectState, turn: Turn, scenario: Scenario): void {
   const { project } = state;
@@ -187,6 +195,8 @@ function runTurn(state: ProjectState, turn: Turn, scenario: Scenario): void {
     ? ['I will update the activity. ', 'Then I will check it with the QA gate.']
     : scenario === 'qa-fail'
     ? ['I built the activity, but the QA gate found an issue. Tell me what you would like to change and I can revise it.']
+    : request && textOf(request.content).includes('[markdown]')
+    ? MARKDOWN_REPLY_CHUNKS
     : state.builds.length > 0
       ? ['I updated your activity with your requested changes. The new version is ready to preview and download.']
       : pickedAvenue === 'topic'

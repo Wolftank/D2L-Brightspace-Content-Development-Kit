@@ -255,7 +255,7 @@ it('handles build.updated by replacing the existing build', () => {
 
     expect(result.statusLines.at(-1)).toEqual({
       seq: 13,
-      text: 'Build complete',
+      text: 'Request complete',
     });
   });
 

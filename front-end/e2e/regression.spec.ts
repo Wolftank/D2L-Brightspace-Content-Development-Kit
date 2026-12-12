@@ -54,7 +54,7 @@ test('happy path: the status feed updates and the build is ready to download', a
   await expect(card).toContainText('Version 1');
   await expect(card.getByRole('link', { name: 'Download SCORM package' })).toBeVisible();
   await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
-  await expect(statusLines(page).last()).toHaveText('Build complete');
+  await expect(statusLines(page).last()).toHaveText('Request complete');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
 });
 

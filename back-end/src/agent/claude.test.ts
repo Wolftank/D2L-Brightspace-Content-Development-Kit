@@ -406,7 +406,7 @@ describe('mapClaudeStream: progress', () => {
     ]);
     expect(events).toEqual([
       { kind: 'status', text: 'Thinking…', category: 'thinking' },
-      { kind: 'status', text: 'Updating you', category: 'other' },
+      { kind: 'status', text: 'Sending message', category: 'other' },
     ]);
   });
 

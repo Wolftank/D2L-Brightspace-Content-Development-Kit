@@ -12,6 +12,8 @@ it('follows the bottom, pauses on scroll up, and resumes on bottom, jump, or a n
   });
   view.rerender(<StatusFeed lines={[...lines, { seq: 2, text: 'Writing' }]} turnId="t1" />);
   expect(feed.scrollTop).toBe(500);
+  fireEvent.scroll(feed, { target: { scrollTop: 360 } });
+  expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument();
   fireEvent.scroll(feed, { target: { scrollTop: 150 } });
   expect(screen.getByRole('button', { name: 'Jump to latest' })).toBeInTheDocument();
   view.rerender(<StatusFeed lines={[...lines, { seq: 3, text: 'Writing more' }]} turnId="t1" />);
