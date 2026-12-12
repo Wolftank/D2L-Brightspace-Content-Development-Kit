@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 async function send(page: Page, request: string) {
   await page.goto('/?new=1');
@@ -18,13 +18,13 @@ test('stops a running request and continues the same project', async ({ page }) 
   await page.keyboard.press('Enter');
   const history = page.getByLabel('Conversation history');
   await expect(history.getByText('Request stopped.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Request stopped. You can send a follow-up.')).toHaveAttribute('role', 'status');
+  await expect(page.getByRole('log', { name: 'Build progress' })).toContainText('Request stopped');
   await expect(page.getByLabel('Request progress')).toHaveCount(0);
   await expect(page.getByText('No build yet.')).toBeVisible();
   await expect(stop).toHaveCount(0);
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue('Make a shorter activity instead.');
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'stopped request');
   await page.reload();
   await expect(history.getByText('Request stopped.', { exact: true })).toBeVisible();
   await page.evaluate(() => sessionStorage.clear());

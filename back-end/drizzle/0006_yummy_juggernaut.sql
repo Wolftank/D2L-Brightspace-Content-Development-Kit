@@ -1,0 +1,1 @@
+ALTER TABLE `builds` ADD `restored_from_version` integer;

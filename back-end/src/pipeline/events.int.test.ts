@@ -70,6 +70,22 @@ describe('event service', () => {
     expect(received).toHaveLength(1);
   });
 
+  it("end() calls each of the project's onEnd once and delivers nothing more, leaving other projects alone", () => {
+    const received: Event[] = [];
+    const ended: string[] = [];
+    service.subscribe(projectId, (event) => received.push(event), () => ended.push('first'));
+    service.subscribe(projectId, (event) => received.push(event), () => ended.push('second'));
+    service.subscribe(otherProjectId, (event) => received.push(event), () => ended.push('other'));
+
+    service.end(projectId);
+    service.end(projectId);
+    service.append({ projectId, kind: 'turn.started', payload: { turnId: 't1', startedAt: 1 } });
+    service.append({ projectId: otherProjectId, kind: 'turn.started', payload: { turnId: 't2', startedAt: 1 } });
+
+    expect(ended).toEqual(['first', 'second']);
+    expect(received.map((event) => event.projectId)).toEqual([otherProjectId]);
+  });
+
   it('after() delegates to the repo, scoped to the project and cursor', () => {
     const first = service.append({ projectId, kind: 'turn.started', payload: { turnId: 't1', startedAt: 1 } });
     const second = service.append({ projectId, kind: 'turn.completed', payload: { turnId: 't1' } });

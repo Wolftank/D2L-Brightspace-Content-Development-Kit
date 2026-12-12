@@ -287,6 +287,7 @@ function runTurn(state: ProjectState, turn: Turn, scenario: Scenario): void {
             error: null,
             outputHash: null,
             suggestions: [],
+            restoredFromVersion: null,
             turnId: turn.id,
             createdAt: Date.now(),
           };
@@ -384,7 +385,6 @@ function createProject(body: unknown): CreateProjectResponse {
     ownerId: user.id,
     title: input.title.trim(),
     avenue: input.avenue ?? null,
-    targetCourse: null,
     sessionId: null,
     createdAt: now,
     updatedAt: now,
@@ -402,6 +402,14 @@ function createProject(body: unknown): CreateProjectResponse {
     turns: new Map(),
   });
   return { project };
+}
+
+/** Deletes the project with its builds and ends its event streams, refusing while a turn is active, as the back end does. */
+function deleteProject(state: ProjectState): void {
+  if (state.activeTurn) throw new HttpError('turn_active', { turnId: state.activeTurn.id });
+  for (const build of state.builds) builds.delete(build.id);
+  for (const drop of [...state.streamDrops]) drop();
+  projects.delete(state.project.id);
 }
 
 /** Changes the avenue first, as the back end does, so a refused avenue change renames nothing. */
@@ -605,7 +613,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
 
   if (resource === 'me' && method === 'GET' && !id) {
     const signedOut = (req.headers.cookie ?? '').includes(SIGNED_OUT_COOKIE + '=1');
-    const body: MeResponse = { user, mode: 'local', agent: { name: 'stub', ok: !signedOut } };
+    const body: MeResponse = { user, agent: { name: 'stub', ok: !signedOut } };
     return sendJson(res, 200, body);
   }
 
@@ -614,6 +622,11 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (method === 'POST' && !id) return sendJson(res, 201, createProject(await readJson(req)));
     if (id && !sub && method === 'GET') return sendJson(res, 200, projectView(getProject(id)));
     if (id && !sub && method === 'PATCH') return sendJson(res, 200, updateProject(getProject(id), await readJson(req)));
+    if (id && !sub && method === 'DELETE') {
+      deleteProject(getProject(id));
+      res.writeHead(204).end();
+      return;
+    }
     if (id && sub === 'files' && method === 'GET') {
       return sendJson(res, 200, { items: getProject(id).files } satisfies FileListResponse);
     }
@@ -655,7 +668,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!sub) {
       const entry = builds.get(id);
       if (!entry) throw new HttpError('build_not_found');
-      const body: BuildResponse = { build: entry.build, deployments: [] };
+      const body: BuildResponse = { build: entry.build };
       return sendJson(res, 200, body);
     }
   }

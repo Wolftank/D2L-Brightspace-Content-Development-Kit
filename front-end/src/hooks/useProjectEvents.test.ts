@@ -157,6 +157,7 @@ describe('projectEventReducer', () => {
         avenue: 'scorm',
         qa: null,
         suggestions: [],
+        restoredFromVersion: null,
         error: null,
         outputHash: null,
         turnId: 'turn-1',
@@ -186,6 +187,7 @@ it('handles build.updated by replacing the existing build', () => {
         avenue: 'scorm',
         qa: null,
         suggestions: [],
+        restoredFromVersion: null,
         error: null,
         outputHash: null,
         turnId: 'turn-1',
@@ -209,6 +211,7 @@ it('handles build.updated by replacing the existing build', () => {
           findings: [],
         },
         suggestions: [],
+        restoredFromVersion: null,
         error: null,
         outputHash: null,
         turnId: 'turn-1',
@@ -223,28 +226,6 @@ it('handles build.updated by replacing the existing build', () => {
     expect(updatedBuild).toBeDefined();
     expect(updatedBuild?.status).toBe('ready');
     expect(updatedBuild?.qa?.passed).toBe(true);
-  });
-
-  it('handles deployment.updated', () => {
-    const result = projectEventReducer(initialProjectEventState, {
-      seq: 11,
-      kind: 'deployment.updated',
-      payload: {
-        deployment: {
-          id: 'deployment-1',
-          buildId: 'build-1',
-          status: 'verified',
-          targetCourse: 'BIO 101',
-          location: 'module-1',
-          verification: null,
-          turnId: 'turn-1',
-          confirmedAt: 1,
-          createdAt: 1,
-        },
-      },
-    });
-
-    expect(result).toEqual(initialProjectEventState);
   });
 
   it('handles turn.completed', () => {
@@ -404,7 +385,7 @@ function lineTexts(state: ProjectEventState): string[] {
 }
 
 function build(status: Build['status']): Build {
-  return { id: 'build-1', projectId: 'p1', version: 1, status, avenue: 'scorm', qa: null, suggestions: [], error: null, outputHash: null, turnId: 't1', createdAt: 1 };
+  return { id: 'build-1', projectId: 'p1', version: 1, status, avenue: 'scorm', qa: null, suggestions: [], restoredFromVersion: null, error: null, outputHash: null, turnId: 't1', createdAt: 1 };
 }
 
 function chatMessage(id: string, seq: number, role: Message['role'], turnId: string, text: string): Message {

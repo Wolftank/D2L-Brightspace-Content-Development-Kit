@@ -33,8 +33,9 @@ function statusLines(page: Page) {
   return page.getByRole('log', { name: 'Build progress' }).getByRole('listitem');
 }
 
+/** The chat panel's connection notice, the one place a connection change is announced. */
 function connectionStatus(page: Page) {
-  return page.getByLabel('Request progress').getByRole('status');
+  return page.locator('.connection-notice').getByRole('status');
 }
 
 function buildCard(page: Page, heading: string) {
@@ -101,7 +102,7 @@ test('dropped connection: the feed says it is reconnecting, then carries on with
 
   await expect(connectionStatus(page)).toHaveText('Reconnecting to your request…');
   await expect(statusLines(page)).toHaveText(FEED_WHILE_CHECKING);
-  await expect(connectionStatus(page)).toHaveText('');
+  await expect(connectionStatus(page)).toHaveCount(0);
   await expect(buildCard(page, 'Ready to download')).toBeVisible({ timeout: TURN_TIMEOUT });
   await expect(page.getByText('Request complete', { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
 });

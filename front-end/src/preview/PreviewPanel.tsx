@@ -24,7 +24,7 @@ export function PreviewPanel({ build }: { build: Selection | null }) {
       <button type="button" onClick={() => setAttempt(value => value + 1)}>Restart preview</button>
     </div>
 
-    {avenue === 'topic' && <fieldset>
+    {avenue === 'topic' && <fieldset className="preview-roles">
       <legend>Preview as</legend>
       <label>
         <input

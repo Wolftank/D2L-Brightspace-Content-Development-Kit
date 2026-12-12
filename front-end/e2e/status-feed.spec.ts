@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 for (const size of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone', width: 390, height: 844 }]) {
   test(`long feed follows and pauses without page growth at ${size.name} size`, async ({ page }) => {
@@ -20,6 +20,7 @@ for (const size of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phon
     await expect(feed).toBeFocused();
     await page.keyboard.press('Home');
     await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible();
+    await expectAccessible(page, `paused feed at ${size.name} size`);
     await expect.poll(async () => (await geometry()).top).toBe(0);
     const position = (await geometry()).top;
     const pagePosition = await page.evaluate(() => window.scrollY);
@@ -40,8 +41,7 @@ for (const size of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phon
     await expect(page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Ready to download' })).toBeVisible({ timeout: 10_000 });
     await expect(feed).toBeVisible();
-    const accessibility = await new AxeBuilder({ page }).withRules(['scrollable-region-focusable']).analyze();
-    expect(accessibility.violations).toEqual([]);
+    await expectAccessible(page, `finished long feed at ${size.name} size`);
   });
 }
 
@@ -57,6 +57,7 @@ test('meaningful progress and details survive reload without recording thinking'
   await page.getByRole('button', { name: 'Show details' }).click();
   await expect(feed).toContainText('Reading authoring guides');
   await expect(feed).toContainText('Finding source files');
+  await expectAccessible(page, 'progress details shown');
   await expect(feed).not.toContainText('Thinking');
   await page.reload();
   await expect(indicator).toContainText('Thinking…');

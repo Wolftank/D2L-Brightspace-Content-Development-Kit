@@ -44,7 +44,13 @@ export function TemplatePicker({ disabled, requestText, onChoose }: {
     onChoose(request);
   }
 
-  return <div className="template-picker" ref={root}>
+  /** Closes the panel when Tab moves focus past it, so the panel never hides the focused control. */
+  function leave(event: React.FocusEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && !event.currentTarget.contains(next) && !next.contains(event.currentTarget)) setOpen(false);
+  }
+
+  return <div className="template-picker" ref={root} onBlur={leave}>
     <button ref={trigger} className="templates-button" type="button" disabled={disabled}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>Templates</button>
     {open && <div ref={panel} id={id} className="template-panel" role="dialog" aria-label="Starter templates">

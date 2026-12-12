@@ -10,6 +10,7 @@ export interface CreateBuildInput {
   avenue: Build['avenue'];
   turnId?: string | null;
   suggestions?: Build['suggestions'];
+  restoredFromVersion?: Build['restoredFromVersion'];
 }
 
 export interface FinishBuildInput {
@@ -48,7 +49,7 @@ export function createBuildsRepo(db: Db): BuildsRepo {
         .get();
       return (row?.latest ?? 0) + 1;
     },
-    create({ projectId, version, avenue, turnId, suggestions = [] }) {
+    create({ projectId, version, avenue, turnId, suggestions = [], restoredFromVersion }) {
       const build: Build = {
         id: randomUUID(),
         projectId,
@@ -59,6 +60,7 @@ export function createBuildsRepo(db: Db): BuildsRepo {
         error: null,
         outputHash: null,
         suggestions,
+        restoredFromVersion: restoredFromVersion ?? null,
         turnId: turnId ?? null,
         createdAt: Date.now(),
       };

@@ -1,8 +1,8 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import type { AgentSettings, BuildableAvenue, BuildSuggestion } from '@cdk/contract';
-import type { Query, SDKAssistantMessage, SDKMessage, SDKResultMessage, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, listSessions, type Query, type SDKAssistantMessage, type SDKMessage, type SDKResultMessage, type SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBuildsRepo } from '../db/builds.js';
 import { createEventsRepo } from '../db/events.js';
@@ -18,11 +18,13 @@ import { log } from '../log.js';
 import { createAvenueService } from '../services/avenues.js';
 import { createBuildService } from '../services/builds.js';
 import { attachmentFor, createFileService } from '../services/files.js';
+import { createRestoreService } from '../services/restores.js';
 import { createWorkspaceService } from '../services/workspaces.js';
 import { createCdkTools } from '../tools/index.js';
 import { createClaudeAgentDriver, DEFAULT_MODEL } from './claude.js';
-import { renderProjectInstructions } from './instructions.js';
+import { renderProjectInstructions, restoredVersionNote } from './instructions.js';
 import type { AgentEvent, AgentSession, SessionRequest, ToolServerSpec, TurnInput, TurnResult } from './AgentDriver.js';
+import { createProjectClaims } from '../services/claims.js';
 
 /** Every message the agent's queries have sent, oldest first. */
 const received: SDKMessage[] = [];
@@ -66,6 +68,29 @@ beforeAll(async () => {
     );
   }
 }, 20_000);
+
+/**
+ * The CLAUDE_CONFIG_DIR the agent and the SDK both read, when it is set to a
+ * folder other than the real `~/.claude`, so a test that deletes sessions
+ * never touches the instructor's own Claude folder.
+ */
+function throwawayClaudeFolder(): string | undefined {
+  const dir = process.env.CLAUDE_CONFIG_DIR;
+  if (!dir || resolve(dir).toLowerCase() === resolve(homedir(), '.claude').toLowerCase()) return undefined;
+  return dir;
+}
+
+/** Every path under `dir`, relative and `/`-joined, sorted. */
+async function listTree(dir: string, prefix = ''): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const paths: string[] = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    paths.push(entry.isDirectory() ? `${rel}/` : rel);
+    if (entry.isDirectory()) paths.push(...(await listTree(join(dir, entry.name), rel)));
+  }
+  return paths.sort();
+}
 
 function baseRequest(workspaceDir: string, skillsDir: string, sessionId: string | null = null): SessionRequest {
   return {
@@ -213,9 +238,45 @@ describe('ClaudeAgentDriver, live SDK', () => {
     if (second.init.effort !== undefined) expect(second.init.effort).toBe('low');
   }, 120_000);
 
+  it.skipIf(!throwawayClaudeFolder())(
+    "deletes every session the workspace had from Claude's folder (needs a throwaway CLAUDE_CONFIG_DIR)",
+    async () => {
+      const claudeFolder = throwawayClaudeFolder()!;
+      const sessionIds: string[] = [];
+      let costUsd = 0;
+      // Two sessions in one workspace, as when a session that can't be resumed starts fresh.
+      for (let i = 0; i < 2; i++) {
+        const session = await driver.open(baseRequest(workspaceDir, skillsDir));
+        const turn = session.send({ text: 'Reply with only the word ok.', attachments: [] }, SETTINGS, { maxSteps: 2, maxBudgetUsd: 1 }, new AbortController().signal);
+        await drain(turn.events);
+        const result = await turn.result;
+        expect(result.status).toBe('completed');
+        sessionIds.push(result.sessionId!);
+        costUsd += result.usage?.costUsd ?? 0;
+        await session.close();
+      }
+      const before = await listTree(claudeFolder);
+      expect((await listSessions({ dir: workspaceDir, includeWorktrees: false })).map((info) => info.sessionId).sort()).toEqual([...sessionIds].sort());
+
+      const deleted = await driver.deleteSessions(workspaceDir);
+
+      const after = await listTree(claudeFolder);
+      console.log(`Cost of both turns: $${costUsd.toFixed(4)}`);
+      console.log(`Claude's folder before the delete:\n${before.join('\n')}\n\nRemoved by the delete:\n${before.filter((path) => !after.includes(path)).join('\n')}\n\nLeft after the delete:\n${after.join('\n')}`);
+      expect(deleted).toBe(2);
+      expect(await listSessions({ dir: workspaceDir, includeWorktrees: false })).toEqual([]);
+      for (const sessionId of sessionIds) {
+        expect(before.some((path) => path.includes(sessionId))).toBe(true);
+        expect(await getSessionInfo(sessionId, { dir: workspaceDir })).toBeUndefined();
+        expect(after.some((path) => path.includes(sessionId))).toBe(false);
+      }
+    },
+    120_000,
+  );
+
   it('refuses a Write outside the workspace', async () => {
-    // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md:
-    // "`/` is workspace-relative"), so a path outside workspaceDir matches
+    // `Write(/**)`/`Edit(/**)` are workspace-relative (docs/drivers.md,
+    // "Permissions"), so a path outside workspaceDir matches
     // no allow rule under `dontAsk` and must be denied.
     const outsideDir = await mkdtemp(join(tmpdir(), 'cdk-claude-live-outside-'));
     const outsidePath = join(outsideDir, 'escaped.txt');
@@ -331,7 +392,9 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     const workspaces = createWorkspaceService({ dataDir });
     const events = createEventService(createEventsRepo(db));
     const builds = createBuildService({ builds: createBuildsRepo(db), projects, workspaces, events });
-    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events });
+    const claims = createProjectClaims();
+    const avenues = createAvenueService({ projects, workspaces, turns: createTurnsRepo(db), events, claims });
+    const restores = createRestoreService({ builds, projects, workspaces, turns: createTurnsRepo(db), events, claims });
     const ownerId = createUsersRepo(db).ensureLocalUser().id;
     const project = projects.create({ id: 'live-project', ownerId, title: 'Photosynthesis check', avenue });
     await workspaces.create(project.id, avenue);
@@ -352,9 +415,9 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
       });
     };
     const session = await reopen(null);
-    const files = createFileService({ projects, files: createFilesRepo(db), workspaces });
+    const files = createFileService({ projects, files: createFilesRepo(db), workspaces, claims });
     const storedAvenue = () => projects.getById(project.id)?.avenue;
-    return { ownerId, project, workspaces, workspaceDir, builds, files, checks, suggestions, session, reopen, storedAvenue };
+    return { ownerId, project, workspaces, workspaceDir, builds, restores, files, checks, suggestions, session, reopen, storedAvenue };
   }
 
   /** Runs a turn to its end, or stops it once the agent's `set_format` call has finished. */
@@ -553,6 +616,37 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
     expect(await builds.create(project.id)).toMatchObject({ version: 2, status: 'ready', avenue: 'topic', qa: { passed: true } });
   }, 1_200_000);
 
+  it('after a restore, edits the restored files and leaves the undone change out', async () => {
+    const { ownerId, project, workspaceDir, builds, restores, session } = await openProject({ avenue: 'topic' });
+    const outDir = join(workspaceDir, 'out');
+    const outText = async () => (await Promise.all((await readdir(outDir)).map((name) => readFile(join(outDir, name), 'utf8')))).join('\n');
+    const send = async (input: TurnInput) => {
+      const turn = session.send(input, SETTINGS, { maxSteps: 30, maxBudgetUsd: 2 }, new AbortController().signal);
+      await drain(turn.events);
+      const result = await turn.result;
+      console.log(`Reply: ${result.text}`);
+      expect(result.error).toBeUndefined();
+    };
+    const first = await builds.create(project.id);
+
+    await send({ text: 'Add a notice near the top of the page that says exactly: Bring safety goggles to every lab. Change nothing else.', attachments: [] });
+    expect(await outText()).toContain('safety goggles');
+    await builds.create(project.id);
+    const restored = await restores.restore(ownerId, first.id);
+    expect(restored).toMatchObject({ version: 3, restoredFromVersion: 1 });
+
+    await send({
+      text: "Change the page's main heading to: Lab safety rules. Change nothing else.",
+      attachments: [],
+      note: restoredVersionNote({ version: restored.version, restoredFromVersion: first.version }),
+    });
+
+    const text = await outText();
+    expect(text).toContain('Lab safety rules');
+    expect(text).not.toContain('safety goggles');
+    await session.close();
+  }, 900_000);
+
   it('uses an attached PDF and Word document, then a follow-up in a reopened session uses the PDF attached earlier', async () => {
     const { ownerId, project, workspaceDir, files, session } = await openProject();
     const fixtures = join(import.meta.dirname, '..', 'services', '__fixtures__', 'files');
@@ -635,7 +729,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         'Build a five-question multiple-choice practice quiz for students to take before they write the attached lab report. Their best score should go to the gradebook.',
         [attachmentFor(file, join(workspaceDir, 'files'))],
       );
-      const first = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const first = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Version 1 suggestions: ${JSON.stringify(first.suggestions, null, 2)}`);
       expect(first).toMatchObject({ status: 'ready', qa: { passed: true } });
       expect(first.suggestions.length).toBeLessThanOrEqual(3);
@@ -647,7 +741,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
 
       const fresh = await reopen(null);
       await request(fresh, "Thanks, but I don't want any of the suggested changes. Make the quiz six questions instead of five.");
-      const second = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const second = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Version 2 suggestions: ${JSON.stringify(second.suggestions, null, 2)}`);
       expect(second).toMatchObject({ version: 2, status: 'ready', qa: { passed: true } });
       expect(pairs(second.suggestions).filter((pair) => pairs(first.suggestions).includes(pair))).toEqual([]);
@@ -663,7 +757,7 @@ describe('ClaudeAgentDriver, live SDK, in a provisioned workspace', () => {
         'Build a page that presents the attached lab report assignment to students as written, with its purpose, its steps, and how it will be graded.',
         [attachmentFor(file, join(workspaceDir, 'files'))],
       );
-      const build = await builds.create(project.id, undefined, suggestions.take(project.id));
+      const build = await builds.create(project.id, { suggestions: suggestions.take(project.id) });
       console.log(`Suggestions: ${JSON.stringify(build.suggestions, null, 2)}`);
       expect(build).toMatchObject({ status: 'ready', qa: { passed: true } });
       expect(build.suggestions.filter(({ framework }) => framework === 'tilt')).toEqual([]);

@@ -11,4 +11,15 @@
 .project-row dl { display: flex; flex-wrap: wrap; gap: 20px 40px; margin: 0; }
 .project-row dt { margin-bottom: 6px; color: #626d6a; font-size: 12px; }
 .project-row dd { margin: 0; font-size: 14px; }
-@media (max-width: 760px) { .project-list { padding: 0 16px 32px; } .projects-link { font-size: 12px; white-space: nowrap; } .topbar { gap: 12px; } }
+.delete-project { margin-top: 20px; padding: 8px 13px; border: 1px solid #aab6b0; color: #7b2338; background: #fff; font-size: 13px; }
+.delete-project:hover { background: #f5e8ec; }
+.delete-dialog { width: min(520px, calc(100% - 32px)); padding: 28px; border: 1px solid #c8cfca; border-radius: 10px; color: #273239; background: #fff; }
+.delete-dialog::backdrop { background: #18242cb3; }
+.delete-dialog h2 { margin: 0 0 12px; font-size: 22px; overflow-wrap: anywhere; }
+.delete-dialog p { margin: 0; font-size: 15px; line-height: 1.6; }
+.delete-dialog .error { margin-top: 16px; font-size: 14px; }
+.delete-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+.delete-actions button { margin: 0; }
+.delete-actions .delete-cancel { border: 1px solid #aab6b0; color: #273239; background: #f5f7f5; }
+.delete-actions .delete-cancel:hover { background: #e9eeea; }
+@media (max-width: 760px) { .project-list { padding: 0 16px 32px; } .delete-dialog { padding: 20px; } .projects-link { font-size: 12px; white-space: nowrap; } .topbar { gap: 12px; } }

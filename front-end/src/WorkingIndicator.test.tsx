@@ -23,13 +23,13 @@ describe('WorkingIndicator', () => {
     opener.remove();
   });
 
-  it('shows the fallback and connection states', () => {
+  it('shows the fallback and connection states without announcing them', () => {
     const view = render(<WorkingIndicator startedAt={Date.now()} step="" connection="connected" />);
     expect(screen.getByText('Working on your request')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
     view.rerender(<WorkingIndicator startedAt={Date.now()} step="Writing index.html" connection="reconnecting" />);
-    expect(screen.getByRole('status')).toHaveTextContent('Reconnecting');
+    expect(screen.getByText('Reconnecting to your request…')).toBeInTheDocument();
     view.rerender(<WorkingIndicator startedAt={Date.now()} step="Writing index.html" connection="lost" />);
-    expect(screen.getByRole('status')).toHaveTextContent('Connection lost. Try connecting again.');
+    expect(screen.getByText('Connection lost. Try connecting again.')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

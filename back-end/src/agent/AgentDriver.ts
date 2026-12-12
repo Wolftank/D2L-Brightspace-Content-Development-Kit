@@ -1,7 +1,7 @@
 import type { AgentSettings, ModelOption, ProgressCategory } from '@cdk/contract';
 import type { z, ZodRawShape } from 'zod';
 
-export type AgentName = 'claude' | 'copilot' | 'scripted';
+export type AgentName = 'claude' | 'scripted';
 
 /**
  * Drives one agent on behalf of the session service and the runner.
@@ -29,6 +29,12 @@ export interface AgentDriver {
 
   /** Opens a session in a workspace, reopening `sessionId` when given. */
   open(req: SessionRequest): Promise<AgentSession>;
+
+  /**
+   * Deletes every session the agent saved on this computer for `workspaceDir`,
+   * for a deleted project, and returns how many it deleted.
+   */
+  deleteSessions(workspaceDir: string): Promise<number>;
 }
 
 export interface ProbeResult {
@@ -65,7 +71,7 @@ export interface SessionRequest {
 
   /** Tools exposed to the agent, bound to this project and instructor. The
    *  agent may call every one of them; making that true for a given agent's
-   *  SDK is the driver's job (see that agent's section in docs/drivers.md). */
+   *  SDK is the driver's job (see docs/drivers.md). */
   tools: ToolServerSpec;
 }
 
@@ -91,6 +97,8 @@ export interface AgentSession {
 export interface TurnInput {
   text: string;
   attachments: Array<{ path: string; name: string; mime: string }>;
+  /** What CDK tells the agent ahead of the instructor's text, such as the version the instructor restored. */
+  note?: string;
 }
 
 /** Caps on one turn. An omitted field imposes no limit. */

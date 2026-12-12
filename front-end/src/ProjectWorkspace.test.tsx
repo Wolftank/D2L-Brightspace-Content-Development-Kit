@@ -12,9 +12,9 @@ class Stream extends EventTarget {
     this.dispatchEvent(new MessageEvent(event.kind, { data: JSON.stringify(event.payload), lastEventId: String(event.seq) }));
   }
 }
-const project: Project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', targetCourse: null, sessionId: null, createdAt: 1, updatedAt: 1 };
+const project: Project = { id: 'p1', title: 'Cell division', ownerId: 'u1', avenue: 'scorm', sessionId: null, createdAt: 1, updatedAt: 1 };
 const message = (id: string, seq: number, role: Message['role'], text: string, turnId = 't1'): Message => ({ id, projectId: 'p1', seq, role, content: [{ type: 'text', text }], turnId, createdAt: seq });
-const build = (version: number, status: Build['status'] = 'ready'): Build => ({ id: `b${version}`, projectId: 'p1', version, status, avenue: 'scorm', qa: { passed: status === 'ready', findings: [] }, error: null, outputHash: null, suggestions: [], turnId: 't1', createdAt: version });
+const build = (version: number, status: Build['status'] = 'ready'): Build => ({ id: `b${version}`, projectId: 'p1', version, status, avenue: 'scorm', qa: { passed: status === 'ready', findings: [] }, error: null, outputHash: null, suggestions: [], restoredFromVersion: null, turnId: 't1', createdAt: version });
 let history: Message[];
 let sent: number;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -200,7 +200,7 @@ describe('F10 conversation', () => {
     emit({ seq: 1, kind: 'turn.cancelled', payload: { turnId: 'queued-turn' } });
     expect(screen.queryByRole('button', { name: 'Stopping…' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
-    expect(screen.getByText('Request stopped. You can send a follow-up.')).toHaveAttribute('role', 'status');
+    expect(within(screen.getByRole('log', { name: 'Build progress' })).getByText('Request stopped')).toBeInTheDocument();
   });
 
   it('shows a cancelled request in the conversation', async () => {

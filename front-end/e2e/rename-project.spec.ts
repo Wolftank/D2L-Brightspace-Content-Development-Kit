@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 
 test('the instructor renames a project from the open project and from the list', async ({ page }, testInfo) => {
   test.setTimeout(60_000);
@@ -19,7 +19,7 @@ test('the instructor renames a project from the open project and from the list',
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(base + ' divison');
   await expect(quill).toBeHidden();
-  expect((await new AxeBuilder({ page }).include('.intro').analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'renaming the open project');
   await field.fill('Something else');
   await page.keyboard.press('Escape');
   await expect(heading).toHaveText(base + ' divison');
@@ -42,7 +42,8 @@ test('the instructor renames a project from the open project and from the list',
   await page.keyboard.press('Enter');
   await expect(heading).toHaveText(base + ' division');
   await expect(quill).toBeFocused();
-  expect((await new AxeBuilder({ page }).include('.intro').analyze()).violations).toEqual([]);
+  await expect(page.getByText('Title saved.', { exact: true })).toHaveAttribute('role', 'status');
+  await expectAccessible(page, 'renamed project');
 
   // A later download is named after the new title.
   const href = await page.getByRole('article', { name: 'Ready to download' }).getByRole('link', { name: /^Download/ }).getAttribute('href');

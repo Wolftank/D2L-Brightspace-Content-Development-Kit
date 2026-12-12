@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Db } from './index.js';
-import { projects, type Project } from './schema.js';
+import { builds, events, files, messages, projects, turns, type Project } from './schema.js';
 
 export interface CreateProjectInput {
   id: string;
@@ -11,7 +11,7 @@ export interface CreateProjectInput {
 
 export interface ProjectsRepo {
   create(input: CreateProjectInput): Project;
-  /** Scoped to `ownerId`, so hosted mode is a WHERE clause. Routes use this. */
+  /** Scoped to `ownerId`, so a route never reads another owner's project. Routes use this. */
   get(ownerId: string, id: string): Project | undefined;
   /** Unscoped lookup for pipeline code, which acts on a project a route has already authorized. */
   getById(id: string): Project | undefined;
@@ -24,6 +24,8 @@ export interface ProjectsRepo {
   setTitle(id: string, title: string): Project | undefined;
   /** Records that the project was used now, by setting its `updatedAt`, which orders the project list. */
   recordActivity(id: string): void;
+  /** Deletes the project and every row that references it, in one transaction. */
+  delete(id: string): void;
 }
 
 export function createProjectsRepo(db: Db): ProjectsRepo {
@@ -74,6 +76,14 @@ export function createProjectsRepo(db: Db): ProjectsRepo {
     },
     recordActivity(id) {
       db.update(projects).set({ updatedAt: Date.now() }).where(eq(projects.id, id)).run();
+    },
+    delete(id) {
+      db.transaction((tx) => {
+        for (const table of [events, files, builds, turns, messages]) {
+          tx.delete(table).where(eq(table.projectId, id)).run();
+        }
+        tx.delete(projects).where(eq(projects.id, id)).run();
+      });
     },
   };
 }

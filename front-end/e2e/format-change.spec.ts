@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 
 test('the instructor changes the format of a built project and rebuilds it', async ({ page }) => {
   test.setTimeout(60_000);
@@ -19,7 +19,7 @@ test('the instructor changes the format of a built project and rebuilds it', asy
   await format.selectOption('topic');
   const confirmation = page.getByRole('group', { name: 'Change format' });
   await expect(confirmation).toContainText("Change to Content topic? The activity starts over in that format. Work that isn't in a version yet is lost.");
-  expect((await new AxeBuilder({ page }).include('.intro').analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'format change confirmation');
   await confirmation.getByRole('button', { name: 'Change format' }).click();
 
   await expect(page.locator('.workspace-eyebrow')).toHaveText('Project · Content topic');

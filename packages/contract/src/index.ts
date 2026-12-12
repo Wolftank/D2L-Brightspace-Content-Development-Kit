@@ -38,7 +38,6 @@ export interface Project {
   ownerId: string;
   title: string;
   avenue: Avenue | null;
-  targetCourse: string | null;
   sessionId: string | null;
   createdAt: number;
   /** When the project was last used: created, sent a message, or finished a build. Orders the project list. */
@@ -77,8 +76,7 @@ export interface FileListResponse {
 export type ContentBlock =
   | { type: 'text'; text: string }
   | { type: 'file'; fileId: string }
-  | { type: 'build_ref'; buildId: string }
-  | { type: 'deployment_ref'; deploymentId: string };
+  | { type: 'build_ref'; buildId: string };
 
 export interface Message {
   id: string;
@@ -181,25 +179,13 @@ export interface Build {
   outputHash: string | null;
   /** The agent's suggestions for this build, most useful first; empty when it made none. */
   suggestions: BuildSuggestion[];
+  /** The earlier version this build restored, or null. */
+  restoredFromVersion: number | null;
   turnId: string | null;
   createdAt: number;
 }
 
 export type BuildSummary = Pick<Build, 'id' | 'version' | 'status' | 'createdAt'>;
-
-export type DeploymentStatus = 'requested' | 'confirmed' | 'deploying' | 'verified' | 'failed';
-
-export interface Deployment {
-  id: string;
-  buildId: string;
-  status: DeploymentStatus;
-  targetCourse: string;
-  location: string | null;
-  verification: unknown | null;
-  turnId: string | null;
-  confirmedAt: number | null;
-  createdAt: number;
-}
 
 export type ProgressCategory = 'thinking' | 'reading' | 'searching' | 'writing' | 'checking' | 'building' | 'other';
 
@@ -213,7 +199,6 @@ export interface EventPayloads {
   'tool.finished': { turnId: string; callId: string; ok: boolean; summary: string; category: Exclude<ProgressCategory, 'thinking'>; buildId?: string };
   'build.created': { build: Build };
   'build.updated': { build: Build };
-  'deployment.updated': { deployment: Deployment };
   'turn.completed': { turnId: string; usage?: TurnUsage };
   'turn.failed': { turnId: string; error: TurnError };
   'turn.cancelled': { turnId: string };
@@ -240,7 +225,6 @@ export interface ApiErrorBody {
 
 export interface MeResponse {
   user: User;
-  mode: 'local' | 'hosted';
   agent: { name: string; ok: boolean; detail?: string };
 }
 
@@ -308,7 +292,6 @@ export interface UpdateProjectResponse {
 export interface ProjectResponse {
   project: Project;
   builds: BuildSummary[];
-  latestDeployment?: Deployment;
   activeTurn?: Turn;
 }
 
@@ -334,5 +317,9 @@ export interface SendMessageResponse {
 
 export interface BuildResponse {
   build: Build;
-  deployments: Deployment[];
+}
+
+/** The build a restore made, or the project's latest build when its output already matched the restored version. */
+export interface RestoreBuildResponse {
+  build: Build;
 }

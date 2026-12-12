@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('startup with no projects opens creation', async ({ page }) => {
   await page.route('**/api/projects', route => route.fulfill({ json: { items: [] } }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Create an activity' })).toBeVisible();
   await expect(page.getByLabel('Project title')).toBeEditable();
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'no projects');
 });
 
 test('project list shows metadata, supports keyboard navigation, and fits a phone', async ({ page }, testInfo) => {
@@ -23,7 +23,7 @@ test('project list shows metadata, supports keyboard navigation, and fits a phon
   await expect(rows.first()).toContainText('QA needs attention · Version 2');
   await expect(rows.last()).toContainText('No build yet');
   await expect(rows.first().locator('time')).toHaveAttribute('datetime', new Date(1793500000000).toISOString());
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'project list');
   await page.screenshot({ path: testInfo.outputPath('projects-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -10,6 +10,11 @@ describe('error recovery actions', () => {
     fireEvent.click(screen.getByRole('button', { name: label }));
     expect(action).toHaveBeenCalledOnce();
   });
+  it('shows the message without an alert when the progress log already announces it', () => {
+    render(<ErrorNotice failure={{ message: 'The agent stopped before it finished.', nextStep: 'send_again' }} announce={false} onSendAgain={vi.fn()} />);
+    expect(screen.getByText('The agent stopped before it finished.')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
   it.each([['try_later', 'Try again later.'], ['wait', 'Wait for the current request to finish.']] as const)('shows %s as guidance', (nextStep, text) => {
     render(<ErrorNotice failure={{ message: 'Please wait.', nextStep }} />);
     expect(screen.getByText(text)).toBeVisible(); expect(screen.queryByRole('button')).not.toBeInTheDocument();

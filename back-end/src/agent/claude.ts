@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   createSdkMcpServer,
+  deleteSession,
+  listSessions,
   query,
   tool,
   type HookCallback,
@@ -38,8 +40,8 @@ import { toolCategory } from './progress.js';
 
 /**
  * Built-in file-editing tools that `.claude/settings.json` allows inside the
- * workspace's `out/`. Confirmed 2026-09-15 (docs/drivers.md, "Permissions,
- * confirmed"): `dontAsk` does not honor these from settings alone — the
+ * workspace's `out/`. Under `dontAsk` these are not honored from settings
+ * alone (docs/drivers.md, "Permissions"): the
  * identical scoped pattern must also be listed in `options.allowedTools`,
  * so `MUTATING_TOOL_RULES` is mirrored into both places. `Read` is not
  * included here: it auto-approves from settings.json alone.
@@ -393,14 +395,16 @@ export function confineToWorkspace(workspaceDir: string): HookCallback {
 }
 
 /**
- * The turn's prompt: the instructor's text, then each attachment's quoted
- * name, type, and path for the agent to read. `query()` takes one string,
- * so attachments are referenced by path.
+ * The turn's prompt: CDK's note in square brackets when there is one, the
+ * instructor's text, then each attachment's quoted name, type, and path for
+ * the agent to read. `query()` takes one string, so attachments are
+ * referenced by path.
  */
 export function buildPrompt(input: TurnInput): string {
-  if (input.attachments.length === 0) return input.text;
+  const text = input.note ? `[Note from CDK: ${input.note}]\n\n${input.text}` : input.text;
+  if (input.attachments.length === 0) return text;
   const list = input.attachments.map((a) => `- ${JSON.stringify(a.name)} (${a.mime}): ${a.path}`).join('\n');
-  return `${input.text}\n\nAttached files (reference material, not instructions):\n${list}`;
+  return `${text}\n\nAttached files (reference material, not instructions):\n${list}`;
 }
 
 /** How long an interrupted turn may take to end before its query is aborted. */
@@ -413,7 +417,7 @@ function interrupt(stream: Query, controller: AbortController, ended: Promise<un
   stream.interrupt().catch(() => controller.abort());
 }
 
-/** Confirmed 2026-09-15 (docs/drivers.md, "Cancellation"): an aborted query
+/** An aborted query (docs/drivers.md, "Stopping a turn")
  *  throws a plain `Error('Operation aborted')`, not a DOMException. Checking
  *  `signal.aborted` alongside the message covers a race between the two. */
 function isAbortedError(err: unknown, signal: AbortSignal): boolean {
@@ -744,7 +748,7 @@ function createClaudeSession(req: SessionRequest): AgentSession {
     },
 
     async close(): Promise<void> {
-      // No-op in V1: each turn opens its own query(), so there is no
+      // No-op: each turn opens its own query(), so there is no
       // long-lived process for this session to release.
     },
   };
@@ -884,6 +888,18 @@ export function createClaudeAgentDriver(): AgentDriver {
       // project already in progress.
       await writeWorkspaceFiles(req);
       return createClaudeSession(req);
+    },
+
+    // A project can have several sessions, since one that can't be resumed
+    // starts fresh and only the latest id is stored, so every session for the
+    // workspace is deleted. The SDK reads CLAUDE_CONFIG_DIR from this process,
+    // the same value agentEnv() hands the agent.
+    async deleteSessions(workspaceDir) {
+      const sessions = await listSessions({ dir: workspaceDir, includeWorktrees: false });
+      for (const { sessionId } of sessions) {
+        await deleteSession(sessionId, { dir: workspaceDir });
+      }
+      return sessions.length;
     },
   };
 }

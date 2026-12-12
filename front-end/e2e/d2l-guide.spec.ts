@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('download opens the SCORM guide with keyboard containment, focus return, and saved instructions', async ({ page }) => {
   test.setTimeout(60_000);
@@ -41,7 +41,7 @@ test('download opens the SCORM guide with keyboard containment, focus return, an
   const text = await textDownload;
   expect(text.suggestedFilename()).toBe('deploy.txt');
   expect(await readFile(await text.path(), 'utf8')).toContain('Complete the activity');
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'SCORM guide');
   await close.click();
   await expect(reopen).toBeFocused();
 });

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import AxeBuilder from '@axe-core/playwright';
+import { expectAccessible } from './axe';
 
 test('templates overlay the page, support keyboard selection, and hide after the first message', async ({ page }, testInfo) => {
   await page.goto('/?new=1');
@@ -19,7 +19,7 @@ test('templates overlay the page, support keyboard selection, and hide after the
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect(panel.getByRole('button')).toHaveCount(5);
   await expect(panel.getByRole('button', { name: 'Practice quiz' })).toBeFocused();
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await expectAccessible(page, 'templates open');
   await page.screenshot({ path: testInfo.outputPath('templates-open.png'), fullPage: true });
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
@@ -65,4 +65,14 @@ test('replacement can be cancelled and accepted without losing attached files', 
   await expect(page.getByRole('button', { name: 'Remove reference.txt' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Starter templates' })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('the templates close when Tab moves past them, so they never cover the focused control (#214)', async ({ page }) => {
+  await page.goto('/?new=1');
+  await page.getByRole('button', { name: 'Templates', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Starter templates' });
+  await expect(panel.getByRole('button', { name: 'Practice quiz' })).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeFocused();
+  await expect(panel).toHaveCount(0);
 });

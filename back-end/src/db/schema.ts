@@ -86,6 +86,8 @@ export const builds = sqliteTable(
     /** Hash of the output copied into the build; null while checking and when the copy failed. */
     outputHash: text('output_hash'),
     suggestions: text('suggestions', { mode: 'json' }).notNull().default([]).$type<BuildSuggestion[]>(),
+    /** The earlier version the build restored, or null. */
+    restoredFromVersion: integer('restored_from_version'),
     turnId: text('turn_id'),
     createdAt: integer('created_at').notNull(),
   },

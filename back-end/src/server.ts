@@ -22,9 +22,11 @@ import { createSessionService, type SessionService } from './pipeline/sessions.j
 import { createSuggestionStore } from './pipeline/suggestions.js';
 import { createAvenueService } from './services/avenues.js';
 import { createBuildService, type BuildService } from './services/builds.js';
+import { createProjectClaims } from './services/claims.js';
 import { createFileService } from './services/files.js';
 import { createMessageService } from './services/messages.js';
 import { createProjectService } from './services/projects.js';
+import { createRestoreService } from './services/restores.js';
 import { createSettingsService } from './services/settings.js';
 import { createTurnService } from './services/turns.js';
 import { createWorkspaceService } from './services/workspaces.js';
@@ -51,7 +53,8 @@ function buildBackEnd(cfg: Config): BackEnd {
   const builds = createBuildService({ builds: buildsRepo, projects: projectsRepo, workspaces, events });
   const driver = createAgentDriver(cfg.driver);
   const settings = createSettingsService({ settings: createSettingsRepo(db), driver });
-  const avenues = createAvenueService({ projects: projectsRepo, workspaces, turns: turnsRepo, events });
+  const claims = createProjectClaims();
+  const avenues = createAvenueService({ projects: projectsRepo, workspaces, turns: turnsRepo, events, claims });
   const suggestions = createSuggestionStore();
 
   const sessions = createSessionService({
@@ -78,12 +81,13 @@ function buildBackEnd(cfg: Config): BackEnd {
   const deps: Deps = {
     users: createUsersRepo(db),
     settings,
-    projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events }),
+    projects: createProjectService({ projects: projectsRepo, workspaces, builds: buildsRepo, turns: turnsRepo, events, sessions, driver, claims }),
     avenues,
-    turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner }),
+    turns: createTurnService({ projects: projectsRepo, turns: turnsRepo, files: filesRepo, runner, claims }),
     messages: createMessageService({ projects: projectsRepo, messages: messagesRepo }),
-    files: createFileService({ projects: projectsRepo, files: filesRepo, workspaces }),
+    files: createFileService({ projects: projectsRepo, files: filesRepo, workspaces, claims }),
     builds,
+    restores: createRestoreService({ builds, projects: projectsRepo, workspaces, turns: turnsRepo, events, claims }),
     events,
     driver,
     preview: { origin: cfg.previewOrigin, appOrigin: cfg.appOrigin },
@@ -154,6 +158,7 @@ async function start(): Promise<void> {
     }
     runner.failInterrupted();
     builds.failInterrupted();
+    void backEnd.deps.projects.removeLeftovers();
     log.info({ url: `http://127.0.0.1:${cfg.port}`, previewOrigin: cfg.previewOrigin }, 'back-end listening');
   });
 

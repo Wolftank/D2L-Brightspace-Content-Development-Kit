@@ -33,7 +33,7 @@ test('each QA finding on the build card shows its explanation, with its technica
 test('a signed-out agent fails the turn, asks the instructor to sign in, and makes no build', async ({ page }) => {
   await submitRequest(page, '[signed-out] Create a practice set on workplace safety.');
 
-  await expect(history(page).getByRole('alert')).toHaveText("The agent isn't signed in, or its account can't be used.", { timeout: TURN_TIMEOUT });
+  await expect(history(page).getByText("The agent isn't signed in, or its account can't be used.", { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
   await expect(history(page).getByRole('button', { name: 'Sign in to Claude' })).toBeVisible();
   await expect(sendButton(page)).toBeDisabled();
   await page.getByRole('button', { name: 'Check again' }).click();
@@ -44,7 +44,7 @@ test('a signed-out agent fails the turn, asks the instructor to sign in, and mak
 test('a busy agent fails the turn with its message and next step and makes no build', async ({ page }) => {
   await submitRequest(page, '[busy] Create a practice set on workplace safety.');
 
-  await expect(history(page).getByRole('alert')).toHaveText("The agent's account is busy or has reached its usage limit.", { timeout: TURN_TIMEOUT });
+  await expect(history(page).getByText("The agent's account is busy or has reached its usage limit.", { exact: true })).toBeVisible({ timeout: TURN_TIMEOUT });
   await expect(history(page).getByText('Try again later.', { exact: true })).toBeVisible();
   await expect(sendButton(page)).toBeEnabled();
   await expect(buildCards(page)).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectAccessible } from './axe';
 
 for (const step of ['send_again', 'smaller_request', 'sign_in', 'try_later', 'wait', 'new_project', 'ask_for_fix']) {
   test(`offers the ${step} recovery step`, async ({ page }) => {
@@ -8,7 +9,11 @@ for (const step of ['send_again', 'smaller_request', 'sign_in', 'try_later', 'wa
     await page.getByLabel('What should students learn or do?').fill(request);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     const chat = page.getByLabel('Conversation history');
-    await expect(chat.getByRole('alert')).toContainText('The agent stopped', { timeout: 15000 });
+    await expect(chat.getByText('The agent stopped before it finished.')).toBeVisible({ timeout: 15000 });
+    // The progress log announces the failure, so the conversation does not announce it again.
+    await expect(page.getByRole('log', { name: 'Build progress' })).toContainText('The agent stopped before it finished.');
+    await expect(chat.getByRole('alert')).toHaveCount(0);
+    await expectAccessible(page, `${step} recovery`);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ enabled: step !== 'sign_in' });
     if (step === 'send_again') {
       await chat.getByRole('button', { name: 'Send again' }).click();
@@ -40,6 +45,7 @@ test('retrying a lost stream keeps the draft and recovers progress', async ({ pa
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByLabel('Describe a change').fill('Keep this draft');
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible({ timeout: 40000 });
+  await expectAccessible(page, 'connection lost');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ready to download' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByLabel('Describe a change')).toHaveValue('Keep this draft');
@@ -52,6 +58,7 @@ test('QA failure offers a fix and preserves an existing draft', async ({ page })
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const action = page.getByRole('button', { name: 'Ask for a fix' });
   await expect(action).toBeEnabled({ timeout: 15000 });
+  await expectAccessible(page, 'QA failure recovery');
   await action.click();
   await expect(page.getByLabel('Describe a change')).toHaveValue('Please fix the problems reported by the QA check in build 1.');
   await page.getByLabel('Describe a change').fill('Keep my draft');

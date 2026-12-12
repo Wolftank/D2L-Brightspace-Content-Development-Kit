@@ -7,12 +7,14 @@ import type { Message } from '../db/schema.js';
 import type { TurnsRepo } from '../db/turns.js';
 import { FilesNotInProject, NotFound, TurnActive, TurnNotFound } from '../errors.js';
 import type { Runner } from '../pipeline/runner.js';
+import type { ProjectClaims } from './claims.js';
 
 export interface TurnServiceDeps {
   projects: Pick<ProjectsRepo, 'get'>;
   turns: Pick<TurnsRepo, 'get' | 'queue'>;
   files: Pick<FilesRepo, 'findInProject'>;
   runner: Pick<Runner, 'executeTurn' | 'cancel'>;
+  claims: Pick<ProjectClaims, 'refuseExclusive'>;
 }
 
 export interface TurnService {
@@ -21,7 +23,8 @@ export interface TurnService {
    * new `queued` turn, then hands the turn to the runner without waiting for
    * it. Throws `NotFound` for an unknown or another owner's project,
    * `FilesNotInProject` when a `file` block names a file outside the project,
-   * and `TurnActive` while the project has a `queued` or `running` turn.
+   * `TurnActive` while the project has a `queued` or `running` turn, and the
+   * refusal of work holding the project alone, such as an avenue change.
    * `logger` records the queued turn, linking it to the request that sent
    * the message.
    */
@@ -35,6 +38,7 @@ export function createTurnService(deps: TurnServiceDeps): TurnService {
   return {
     start(ownerId, projectId, content, logger) {
       if (!deps.projects.get(ownerId, projectId)) throw new NotFound();
+      deps.claims.refuseExclusive(projectId);
       const fileIds = content.flatMap((block) => (block.type === 'file' ? [block.fileId] : []));
       const found = new Set(deps.files.findInProject(projectId, fileIds).map((file) => file.id));
       const missing = fileIds.filter((id) => !found.has(id));

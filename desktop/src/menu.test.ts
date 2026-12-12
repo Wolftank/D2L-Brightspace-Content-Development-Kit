@@ -9,20 +9,37 @@ vi.mock('electron', () => electron);
 
 const { appMenu } = await import('./menu.js');
 
-type Template = { label: string; submenu: { label: string; click: () => void }[] }[];
+type Template = { label: string; submenu: { label: string; role?: string; click?: () => void }[] }[];
+
+/** The submenu labelled `label` in a menu for `logsDir`. */
+function submenu(label: string, logsDir = 'C:\\logs'): Template[number]['submenu'] {
+  const menu = (appMenu(Promise.resolve(logsDir)) as unknown as Template).find((entry) => entry.label === label);
+  expect(menu, `${label} menu`).toBeDefined();
+  return menu!.submenu;
+}
 
 /** Clicks Help > Open logs folder in a menu for `logsDir`, and waits for the click to finish. */
 async function clickOpenLogsFolder(logsDir: string): Promise<void> {
-  const [help] = appMenu(Promise.resolve(logsDir)) as unknown as Template;
-  expect(help!.label).toBe('Help');
-  const item = help!.submenu.find((entry) => entry.label === 'Open logs folder')!;
-  item.click();
+  const item = submenu('Help', logsDir).find((entry) => entry.label === 'Open logs folder')!;
+  item.click!();
   await vi.waitFor(() => expect(electron.shell.openPath).toHaveBeenCalled());
 }
 
 describe('appMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('puts View before Help', () => {
+    expect((appMenu(Promise.resolve('C:\\logs')) as unknown as Template).map((entry) => entry.label)).toEqual(['View', 'Help']);
+  });
+
+  it('zooms from View with Electron\'s zoom roles', () => {
+    expect(submenu('View').map(({ label, role }) => ({ label, role }))).toEqual([
+      { label: 'Zoom in', role: 'zoomIn' },
+      { label: 'Zoom out', role: 'zoomOut' },
+      { label: 'Actual size', role: 'resetZoom' },
+    ]);
   });
 
   it('opens the logs folder from Help > Open logs folder', async () => {
