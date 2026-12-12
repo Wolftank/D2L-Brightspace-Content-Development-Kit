@@ -39,10 +39,10 @@ export function VersionHistory({ builds, selected, latest, disabled, restoring, 
       <button type="button" disabled={restoring} onClick={() => { choose(latest.id); menu.current?.focus(); }}>Back to latest</button>
       {selected.status === 'ready' && <button type="button" aria-expanded={confirming === selected.id} disabled={disabled} onClick={() => setConfirming(selected.id)}>Restore this version</button>}
     </>}
-    {confirming === selected.id && earlier && <div role="group" aria-label="Restore version">
-      <p id="restore-version-warning">{"Restore version " + selected.version + "? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay."}</p>
+    {confirming === selected.id && earlier && <div className="version-confirm" role="group" aria-label="Restore version">
+      <p id="restore-version-warning">{"Restore version " + selected.version + "? It's saved as a new version, and your other versions stay. Changes made since version " + latest.version + ", for example by a request that was stopped, are lost."}</p>
       <button type="button" aria-describedby="restore-version-warning" disabled={disabled} onClick={() => void restore()}>Restore version {selected.version}</button>
-      <button type="button" disabled={restoring} onClick={() => { setConfirming(null); menu.current?.focus(); }}>Cancel</button>
+      <button type="button" className="version-cancel" disabled={restoring} onClick={() => { setConfirming(null); menu.current?.focus(); }}>Cancel</button>
     </div>}
     {restoring && <p role="status">Restoring version…</p>}
     {error && <ErrorNotice onNewProject={onNewProject} onAskForFix={onAskForFix} onSignIn={onSignIn} onEdit={onEdit} failure={error} disabled={disabled} onSendAgain={() => setConfirming(selected.id)} />}

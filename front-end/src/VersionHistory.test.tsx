@@ -13,7 +13,7 @@ it('describes the confirmation with the full unsaved-work warning before restori
   expect(opener).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(opener);
   expect(opener).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.getByRole('button', { name: 'Restore version 1' })).toHaveAccessibleDescription("Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay.");
+  expect(screen.getByRole('button', { name: 'Restore version 1' })).toHaveAccessibleDescription("Restore version 1? It's saved as a new version, and your other versions stay. Changes made since version 2, for example by a request that was stopped, are lost.");
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(restore).not.toHaveBeenCalled();
   expect(opener).toHaveAttribute('aria-expanded', 'false');

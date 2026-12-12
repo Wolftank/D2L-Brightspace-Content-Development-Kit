@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectAccessible } from './axe';
+import { expectAccessible, expectReflow } from './axe';
 
 test('browse QA and ready versions, cancel, recover from restore errors, and restore as a new latest version', async ({ page }) => {
   test.setTimeout(90_000);
@@ -32,8 +32,8 @@ test('browse QA and ready versions, cancel, recover from restore errors, and res
   await expect(page.getByRole('button', { name: 'Add to D2L instructions' })).toBeVisible();
   await expectAccessible(page, 'earlier ready version');
   await page.getByRole('button', { name: 'Restore this version' }).click();
-  await expect(page.getByRole('group', { name: 'Restore version', exact: true })).toContainText("Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay.");
-  await expect(page.getByRole('button', { name: 'Restore version 1', exact: true })).toHaveAccessibleDescription("Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay.");
+  await expect(page.getByRole('group', { name: 'Restore version', exact: true })).toContainText("Restore version 1? It's saved as a new version, and your other versions stay. Changes made since version 3, for example by a request that was stopped, are lost.");
+  await expect(page.getByRole('button', { name: 'Restore version 1', exact: true })).toHaveAccessibleDescription("Restore version 1? It's saved as a new version, and your other versions stay. Changes made since version 3, for example by a request that was stopped, are lost.");
   await expect(page.getByRole('button', { name: 'Restore this version' })).toHaveAttribute('aria-expanded', 'true');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(menu).toBeFocused();
@@ -53,6 +53,7 @@ test('browse QA and ready versions, cancel, recover from restore errors, and res
   await expect(page.getByTitle('Interactive preview of build 4')).toBeVisible();
   await expect(page.getByLabel('Describe a change')).toHaveValue('Keep my unsent draft');
   await expectAccessible(page, 'restored latest version');
+  await expectReflow(page, 'restored latest version');
   await menu.selectOption({ label: 'Version 1 · Ready' });
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Restore this version' })).toBeDisabled();
