@@ -30,6 +30,8 @@ test('project list shows metadata, supports keyboard navigation, and fits a phon
   await page.screenshot({ path: testInfo.outputPath('projects-phone.png'), fullPage: true });
   await page.getByRole('link', { name: 'My projects', exact: true }).focus();
   await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'New project' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Create an activity' })).toBeVisible();
