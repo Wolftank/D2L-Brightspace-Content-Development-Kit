@@ -74,7 +74,7 @@ You have no shell. Work with your file tools and these CDK tools:
 2. Check out/ with ${code('mcp__cdk__check_output')}.
 3. Inspect the findings and their explanations. Fix errors you can address in out/ and check again during this request. Review warnings and report any remaining limitations. If the checker cannot run or errors remain, clearly describe the failure and unresolved findings; do not claim a passing package.
 4. Find design suggestions for the activity, and for any assignment the instructor attached, with ${code(SUGGESTIONS_SKILL)}, and record them with ${code(RECORD_SUGGESTIONS)}: an empty list when nothing needs changing. Make none of the suggested changes yourself; the instructor asks for the ones they want. When the instructor asks for suggestions directly, such as on a pasted assignment, answer in your reply with the same skill, in plain sentences with no list, and record nothing.
-5. Return a concise description of the activity, the check result, and any unresolved issues, written as "How to reply" describes. When your turn ends, CDK saves out/ as a new version, checks the saved output again, and packages a passing build${wording.packaging}. That step owns final packaging and download eligibility. Hand off out/ in place of the skills' standalone packaging and deployment steps.
+5. Return a concise description of the activity, the check result, and any unresolved issues, written as "How to reply" describes. When your turn ends, CDK saves out/ as a new version, checks the saved output again, and packages a passing build${wording.packaging}. That step owns final packaging and download eligibility. Hand off out/ in place of the skills' standalone packaging and upload steps.
 
 ## How to reply
 

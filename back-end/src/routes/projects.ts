@@ -7,7 +7,7 @@ import { BUILDABLE_AVENUES } from '../kit.js';
 /** A project's title, when it is created and when it is renamed: trimmed, and not blank. */
 const projectTitle = z.string().trim().min(1, 'must not be blank');
 
-/** Creates a project, with an avenue CDK can build or none. Any other field, such as `targetCourse`, is dropped. */
+/** Creates a project, with an avenue CDK can build or none. Any other field is dropped. */
 const createProjectBody = z.object({
   title: projectTitle,
   avenue: z.enum(BUILDABLE_AVENUES).optional(),

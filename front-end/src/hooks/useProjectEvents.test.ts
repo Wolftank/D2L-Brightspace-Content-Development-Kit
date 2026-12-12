@@ -228,28 +228,6 @@ it('handles build.updated by replacing the existing build', () => {
     expect(updatedBuild?.qa?.passed).toBe(true);
   });
 
-  it('handles deployment.updated', () => {
-    const result = projectEventReducer(initialProjectEventState, {
-      seq: 11,
-      kind: 'deployment.updated',
-      payload: {
-        deployment: {
-          id: 'deployment-1',
-          buildId: 'build-1',
-          status: 'verified',
-          targetCourse: 'BIO 101',
-          location: 'module-1',
-          verification: null,
-          turnId: 'turn-1',
-          confirmedAt: 1,
-          createdAt: 1,
-        },
-      },
-    });
-
-    expect(result).toEqual(initialProjectEventState);
-  });
-
   it('handles turn.completed', () => {
     const runningState = projectEventReducer(initialProjectEventState, {
       seq: 12,

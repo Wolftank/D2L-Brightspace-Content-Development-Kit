@@ -76,7 +76,7 @@ describe('loadConfig', () => {
     ['PORT', '0x10', 'must be a whole number from 1 to 65535'],
     ['PORT', ' 42 ', 'must be a whole number from 1 to 65535'],
     ['PORT', '', 'must be a whole number from 1 to 65535'],
-    ['AGENT_DRIVER', 'copilot', 'must be one of claude'],
+    ['AGENT_DRIVER', 'other', 'must be one of claude'],
     ['AGENT_MAX_STEPS', '0', 'must be a whole number of 1 or more'],
     ['AGENT_MAX_STEPS', '-5', 'must be a whole number of 1 or more'],
     ['AGENT_MAX_STEPS', '2.5', 'must be a whole number of 1 or more'],
@@ -105,7 +105,7 @@ describe('loadConfig', () => {
   });
 
   it('lists every invalid setting at once', () => {
-    const load = () => loadConfig({ PORT: 'abc', AGENT_DRIVER: 'copilot' });
+    const load = () => loadConfig({ PORT: 'abc', AGENT_DRIVER: 'other' });
 
     expect(load).toThrow('PORT: ');
     expect(load).toThrow('AGENT_DRIVER: ');

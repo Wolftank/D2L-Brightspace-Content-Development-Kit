@@ -5,7 +5,7 @@ import type { Db } from './index.js';
 import { users, type User } from './schema.js';
 
 export interface UsersRepo {
-  /** Returns the single local-mode user, inserting it on first use. */
+  /** Returns the app's single user, inserting it on first use. */
   ensureLocalUser(): User;
   get(id: string): User | undefined;
 }

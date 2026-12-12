@@ -10,7 +10,7 @@ import { captureLog } from './test/log.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('createApp', () => {
-  it('returns the stub user, mode, and agent probe from /api/me', async () => {
+  it('returns the stub user and agent probe from /api/me', async () => {
     const app = createApp(fakeDeps());
 
     const res = await request(app).get('/api/me');
@@ -18,7 +18,6 @@ describe('createApp', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       user: FAKE_USER,
-      mode: 'local',
       agent: { name: 'claude', ok: true },
     });
   });
