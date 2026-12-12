@@ -1,6 +1,6 @@
 # Front end
 
-The browser app provides a project conversation, the latest build and QA findings, and a local activity preview. Checks run in the back end.
+The browser app provides a project conversation, build versions and QA findings, and a local activity preview. Checks run in the back end.
 
 ## Local preview
 
@@ -96,3 +96,13 @@ Acceptance still requiring a person with sandbox access:
 - [ ] The packaged Windows app opens the guide links in the system browser.
 
 The connected browser had no D2L session during implementation. Automated browser checks use the local scripted stub and do not establish sandbox/gradebook correctness.
+
+## Version history (F26)
+
+The Build panel shows a Version menu once two versions exist, newest first. Selecting a version shows its QA findings, suggestions, download and D2L guide. Ready earlier versions have their own preview; a failed earlier version has no preview or download. Back to latest returns to the newest version. New builds and successful restores select latest automatically. Browsing preserves the conversation and unsent draft; new requests always use the project's current output.
+
+Restore this version asks for confirmation and calls B40's POST /api/builds/:buildId/restore. The backend saves a new checked version, preserving earlier versions, or returns the latest when the output already matches. Restoring an earlier format updates the project format. Restore is unavailable during a queued/running request or format change; sending and format changes are unavailable during restore. A failed restore keeps the selected version and shows the backend's error and next step.
+
+For an immediately browsable three-version stub project, start the stub with STUB_VERSION_HISTORY=1 (PowerShell: `$env:STUB_VERSION_HISTORY='1'; npm run stub`), then open My projects and Version history example. The middle version fails QA. The stub uses its saved fixture ZIP for every version; real-backend coverage verifies restored file contents.
+
+Automated coverage: Chromium and Firefox browse/restore/error/cancel/active-request flows and axe WCAG 2.2 A/AA scans; a scripted-agent real-backend test covers restored output, format changes, no-op restore and subsequent requests. The NVDA version-history check passed after fixing the confirmation warning's accessible description; see the [screen reader results](../docs/accessibility.md#version-history-screen-reader-check).

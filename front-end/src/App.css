@@ -131,3 +131,8 @@ section:focus-visible, .chat-history:focus-visible { outline: 3px solid #a65169;
 .icon-button { display: inline-grid; flex: none; place-items: center; width: 36px; height: 36px; margin: 0; padding: 0; color: #7b2338; background: transparent; }
 .icon-button:hover { background: #f5e8ec; }
 .title-error { flex-basis: 100%; margin: 4px 0 0; }
+
+.version-history { margin-block: 1rem; }
+.version-history label { margin-right: .75rem; }
+.version-history select { max-width: 100%; padding: .5rem; }
+.version-history button { margin: .25rem .5rem .25rem 0; }

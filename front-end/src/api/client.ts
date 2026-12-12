@@ -1,5 +1,6 @@
 import type {
   BuildResponse,
+  RestoreBuildResponse,
   FileListResponse,
   UploadFileResponse,
   CreateProjectRequest,
@@ -111,4 +112,8 @@ export function uploadProjectFile(projectId: string, file: File): Promise<Upload
 
 export function listProjectFiles(projectId: string): Promise<FileListResponse> {
   return json('/api/projects/' + encodeURIComponent(projectId) + '/files');
+}
+
+export function restoreBuild(buildId: string): Promise<RestoreBuildResponse> {
+  return json('/api/builds/' + encodeURIComponent(buildId) + '/restore', { method: 'POST' });
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, cancelTurn, createProject, listProjectFiles, sendMessage, updateProject, uploadProjectFile } from './api/client';
+import { ApiError, restoreBuild, cancelTurn, createProject, listProjectFiles, sendMessage, updateProject, uploadProjectFile } from './api/client';
 import type { Build, BuildableAvenue, ContentBlock, Message, Project, ProjectFile } from '@cdk/contract';
 import { useAgentSignIn } from './hooks/useAgentSignIn';
 import { useProjectEvents } from './hooks/useProjectEvents';
@@ -16,6 +16,7 @@ import { readFailure } from './api/failure';
 import { BuildDownload } from './d2l/BuildDownload';
 import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
+import { VersionHistory } from './VersionHistory';
 import { QaFindings } from './QaFindings';
 import { TemplatePicker } from './templates/TemplatePicker';
 import { usePageTitle } from './usePageTitle';
@@ -31,8 +32,9 @@ function messageFiles(message: Message) {
 /** Each format as a sentence names it. */
 const A_FORMAT: Record<BuildableAvenue, string> = { scorm: 'a SCORM package', topic: 'a content topic' };
 
-function BuildPanel({ build, projectAvenue, turn, statusLines, connection, outcome, disabled, onAskForFix, onSendAgain, onEdit, onNewProject }: {
+function BuildPanel({ build, history, projectAvenue, turn, statusLines, connection, outcome, disabled, onAskForFix, onSendAgain, onEdit, onNewProject }: {
   build: Build | null;
+  history: React.ReactNode;
   /** The project's format, which a build made before a format change differs from. */
   projectAvenue: BuildableAvenue | null;
   turn: ProjectEventState['turn'];
@@ -47,12 +49,14 @@ function BuildPanel({ build, projectAvenue, turn, statusLines, connection, outco
 }) {
   return <section className="card build-panel" aria-labelledby="build-title" tabIndex={0}>
     <h2 className="panel-heading" id="build-title">Build</h2>
+    {history}
     {turn.status === 'running' && turn.startedAt !== null && <WorkingIndicator startedAt={turn.startedAt} step={turn.currentStep} connection={connection} />}
     {statusLines.length > 0 && <StatusFeed lines={statusLines} turnId={turn.id} />}
     {turn.status !== 'running' && turn.status !== 'idle' && <p className="turn-summary">{turn.status === 'completed' ? 'Request complete' : turn.status === 'cancelled' ? 'Request stopped.' : outcome}</p>}
     {!build ? <p className="empty">No build yet.</p> :
       <article className={`build-result build-${build.status}`} aria-labelledby="build-result-title">
         <p className="result-label">Version {build.version}</p>
+        {build.restoredFromVersion !== null && <p>Restored from version {build.restoredFromVersion}</p>}
         <h3 id="build-result-title">{build.status === 'ready' ? 'Ready to download' : build.status === 'failed' ? 'QA needs attention' : 'Build is being checked'}</h3>
         {projectAvenue && (build.avenue === 'scorm' || build.avenue === 'topic') && build.avenue !== projectAvenue &&
           <p>{`This version is ${A_FORMAT[build.avenue]}. Send a request to rebuild it as ${A_FORMAT[projectAvenue]}.`}</p>}
@@ -142,18 +146,22 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
   const [stopAttempt, setStopAttempt] = useState<{ turnId: string; error?: string } | null>(null);
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const agent = useAgentSignIn();
-  const { statusLines, streamingMessages, messages, outcomes, builds, turn, connection, historyError, reconnect, addMessage, updatedProject } = useProjectEvents(project?.id ?? null);
+  const { statusLines, streamingMessages, messages, outcomes, builds, turn, connection, historyError, reconnect, addMessage, addBuild, updatedProject } = useProjectEvents(project?.id ?? null);
   const pendingStatus = pendingTurn ? outcomes[pendingTurn]?.status : undefined;
   const awaitingTurn = !pendingStatus || pendingStatus === 'queued' || pendingStatus === 'running';
   const activeTurnId = pendingTurn !== null && turn.id !== pendingTurn && awaitingTurn
     ? pendingTurn : turn.status === 'running' ? turn.id : null;
   const isBuilding = sending || activeTurnId !== null;
   const [savingFormat, setSavingFormat] = useState(false);
-  const cannotSend = isBuilding || savingFormat || !agent.ready;
+  const [restoring, setRestoring] = useState(false);
+  const cannotSend = isBuilding || savingFormat || restoring || !agent.ready;
   const activeStop = stopAttempt?.turnId === activeTurnId ? stopAttempt : null;
   const stopping = activeStop !== null && !activeStop.error;
   const latestBuild = [...builds].sort((a, b) => b.version - a.version)[0] ?? null;
   const readyBuild = [...builds].filter(build => build.status === 'ready').sort((a, b) => b.version - a.version)[0] ?? null;
+  const [selection, setSelection] = useState<{ id: string; latestId: string } | null>(null);
+  const selectedBuild = selection?.latestId === latestBuild?.id ? builds.find(build => build.id === selection?.id) ?? latestBuild : latestBuild;
+  const viewingEarlier = selectedBuild !== null && selectedBuild.id !== latestBuild?.id;
   const latestAgent = messages.filter(message => message.role === 'agent').at(-1);
   const hasMessages = messages.length > 0 || streamingMessages.length > 0;
   const chatHistory = useRef<HTMLDivElement>(null);
@@ -245,7 +253,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
   }
 
   function askForFix() {
-    setRequestText(current => current.trim() ? current : 'Please fix the problems reported by the QA check' + (latestBuild ? ' in build ' + latestBuild.version : '') + '.');
+    setRequestText(current => current.trim() ? current : 'Please fix the problems reported by the QA check' + (selectedBuild ? ' in build ' + selectedBuild.version : '') + '.');
     messageBox.current?.focus();
   }
 
@@ -310,7 +318,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
         {project
           ? <ProjectTitle level={1} id="page-title" title={(latestProject ?? project).title} onRename={renameProject} />
           : <h1 id="page-title">Create an activity</h1>}
-        {project && <FormatSetting key={project.id} avenue={projectAvenue} disabled={isBuilding || savingFormat} onChange={changeFormat} />}
+        {project && <FormatSetting key={project.id} avenue={projectAvenue} disabled={isBuilding || savingFormat || restoring} onChange={changeFormat} />}
       </div>
     </section>
     <div className="workspace">
@@ -376,10 +384,19 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
           {error && <ErrorNotice failure={error} disabled={cannotSend} onSendAgain={() => void submitRequest(requestText, attachments)} onEdit={() => messageBox.current?.focus()} onNewProject={startNewProject} onAskForFix={askForFix} onSignIn={() => void agent.start()} />}
         </form>
       </section>
-      <BuildPanel build={latestBuild} projectAvenue={projectAvenue} turn={turn} statusLines={statusLines} connection={connection} outcome={outcomes[turn.id ?? '']?.message} disabled={isBuilding} onAskForFix={askForFix}
-        onSendAgain={() => { const original = messages.find(message => message.role === 'instructor' && message.turnId === latestBuild?.turnId); if (original) void submitRequest(messageText(original), [], messageFiles(original)); }}
+      <BuildPanel build={selectedBuild} history={<VersionHistory key={project?.id} builds={builds} selected={selectedBuild} latest={latestBuild}
+        disabled={isBuilding || savingFormat || restoring} restoring={restoring}
+        onNewProject={startNewProject} onAskForFix={askForFix} onSignIn={() => void agent.start()} onEdit={() => messageBox.current?.focus()}
+        onSelect={id => setSelection(latestBuild ? { id, latestId: latestBuild.id } : null)}
+        onRestore={async build => {
+          if (isBuilding || savingFormat || submitLock.current) return;
+          submitLock.current = true; setRestoring(true);
+          try { const result = await restoreBuild(build.id); addBuild(result.build); setSelection(null); }
+          finally { submitLock.current = false; setRestoring(false); }
+        }} />} projectAvenue={projectAvenue} turn={turn} statusLines={statusLines} connection={connection} outcome={outcomes[turn.id ?? '']?.message} disabled={cannotSend} onAskForFix={askForFix}
+        onSendAgain={() => { const original = messages.find(message => message.role === 'instructor' && message.turnId === selectedBuild?.turnId); if (original) void submitRequest(messageText(original), [], messageFiles(original)); }}
         onEdit={() => messageBox.current?.focus()} onNewProject={startNewProject} />
-      <PreviewPanel build={readyBuild} />
+      <PreviewPanel build={viewingEarlier ? selectedBuild?.status === 'ready' ? selectedBuild : null : readyBuild} />
     </div>
     </main>
   </div>;

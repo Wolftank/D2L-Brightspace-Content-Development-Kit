@@ -76,3 +76,31 @@ Last run: 2026-12-06, CDK 0.2.0 installed from `CDK-Setup-0.2.0.exe` with the sc
 ## Open problems
 
 None open. Record each problem a run finds here, with its issue, until it is fixed.
+## Version history screen reader check
+
+Checked on December 11, 2026 with NVDA 2026.3.2 (portable, add-ons disabled), Google Chrome 158.0.8127.108 and Windows build 19045. NVDA's actual debug speech output was inspected while navigating the live browser UI with NVDA commands and Tab, Shift+Tab, arrow keys, Enter and Escape. This was a screen reader run, in addition to the automated accessibility scans.
+
+The app ran locally with the scripted stub and its three-version example. No real Claude requests or D2L changes were made. This check covers the version-history controls in the browser; it does not establish D2L or packaged-app acceptance.
+
+| Check | Result |
+| --- | --- |
+| Find Version with NVDA's next combo box command | Pass: NVDA reads the label, role, selected version, status and collapsed state. |
+| Choose failed and ready earlier versions with arrow keys | Pass: NVDA announces the earlier-version notice and selected status. The failed build's QA message is announced as an alert. |
+| Restore confirmation | Fixed and passed: initially Tab reached the confirmation button without reading the unsaved-work warning. The button now references the full warning with aria-describedby; NVDA reads it before confirmation. The opener also exposes its expanded state. |
+| Cancel restoration | Pass: no new version; focus returns to Version and NVDA reads its selected value. |
+| Confirm restoration | Pass: version 4 is selected, the latest-version notice is announced, and focus returns to Version with the restored-from label. |
+| Back to latest | Pass: NVDA announces latest version 4 and the focused dropdown's value. |
+| Download and D2L guide | Pass: NVDA reads the download link and guide button. The guide opens at its heading, reads the selected build number, and Escape returns to its opener. |
+| Failed restore | Pass: with the local API stopped, NVDA announces the error; version 3 remains selected and focus returns to Version. The recovery text is readable in browse mode. |
+
+Selected excerpts from NVDA's speech output (formatting commands omitted):
+
+- Selecting a failed version: "You're viewing version 2. The latest is version 3."; "Version 2 · QA needs attention"; "alert, The QA check found problems in this build."
+- Before the fix, confirmation focus: "Restore version, grouping, Restore version 1, button" (the warning was missing).
+- After the fix, confirmation focus: "Restore version, grouping, Restore version 1, button, Restore version 1? It's saved as a new version. Work that isn't in a version yet is lost. Your other versions stay."
+- Successful restore: "Viewing latest version 4."; "Version, combo box, Version 4 (latest) · Ready · restored from version 1, collapsed".
+- Failed restore: "alert, The request could not be completed." Browse-mode reading includes "The request could not be completed., Try again later." The dropdown still reads "Version 3 · Ready".
+
+To repeat, start the frontend stub with STUB_VERSION_HISTORY=1, open Version history example, and use NVDA's C command to reach Version. Press Enter to use the dropdown, Down to browse older versions, then Tab through Back to latest and Restore this version. Open confirmation, Tab to the confirmation button and check that the full warning is spoken. Cancel once, restore once, and check the selected version and focus. Stop the local API only for the failure check. The stub's download/preview fixture is shared across versions; the real-backend browser test separately verifies restored file contents.
+
+Component and Chromium/Firefox browser coverage asserts that the confirmation button's accessible description contains the complete warning. Browser coverage also checks cancellation, restore errors, latest selection, focus and axe WCAG 2.2 A/AA rules.
