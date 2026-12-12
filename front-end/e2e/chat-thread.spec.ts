@@ -89,3 +89,18 @@ test('keeps progress in the build panel and distinct agent messages around a too
   await expect(thread.getByRole('article').nth(1)).toContainText('I will update the activity.');
   await expect(thread.getByRole('article').nth(2)).toContainText('The activity is ready to preview and download.');
 });
+
+test('an agent reply shows its markdown as formatted text', async ({ page }) => {
+  await page.goto('/?new=1');
+  await page.getByLabel('Project title').fill('Formatted reply');
+  await page.getByLabel('What should students learn or do?').fill('[markdown] Create a practice quiz.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 15000 });
+  const reply = page.getByLabel('Conversation history').getByRole('article').last();
+  await expect(reply.getByRole('listitem')).toHaveText(['Students can retake it.', 'The best score goes to the gradebook.']);
+  await expect(reply.locator('strong')).toHaveText('cell division');
+  await expect(reply).toContainText('See the D2L guide (https://community.d2l.com/brightspace) for grading.');
+  await expect(reply.getByRole('link')).toHaveCount(0);
+  await expect(reply).not.toContainText('**');
+  await expectAccessible(page, 'formatted reply');
+});

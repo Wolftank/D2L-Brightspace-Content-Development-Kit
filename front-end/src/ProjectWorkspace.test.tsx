@@ -140,7 +140,7 @@ describe('F10 conversation', () => {
     const thread = screen.getByLabelText('Conversation history');
     expect(within(thread).getAllByRole('article').map(node => node.textContent)).toEqual(['YouCreate a quiz.', 'CDKYour quiz is ready.', 'YouMake buttons larger.', 'CDKButtons are larger.']);
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/projects')).toHaveLength(1);
-    expect(screen.getByText('CDK: Buttons are larger.')).toHaveAttribute('role', 'status');
+    expect(screen.getAllByRole('status').map(status => status.textContent)).toContain('CDK: Buttons are larger.');
   });
   it('shows progress in the build panel and separate streamed agent messages after tool calls', async () => {
     const view = render(<ProjectWorkspace />); await firstRequest();

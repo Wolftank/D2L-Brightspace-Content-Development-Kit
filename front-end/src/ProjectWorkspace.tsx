@@ -18,6 +18,7 @@ import { ErrorNotice } from './ErrorNotice';
 import { PreviewPanel } from './preview/PreviewPanel';
 import { VersionHistory } from './VersionHistory';
 import { QaFindings } from './QaFindings';
+import { ReplyText } from './ReplyText';
 import { TemplatePicker } from './templates/TemplatePicker';
 import { usePageTitle } from './usePageTitle';
 
@@ -327,7 +328,7 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
         <div ref={chatHistory} className="chat-history" hidden={!hasMessages} role="group" tabIndex={0} aria-label="Conversation history">
           {messages.map(message => <article className={`chat-message message-${message.role}`} key={message.id}>
             <p className="speaker">{message.role === 'instructor' ? 'You' : 'CDK'}</p>
-            <p>{messageText(message)}</p>
+            {message.role === 'agent' ? <ReplyText text={messageText(message)} /> : <p className="message-text">{messageText(message)}</p>}
             <AttachmentLabels items={Array.from(new Set(messageFiles(message).map(block => block.fileId)), id => ({ id, name: fileNames[id] ?? 'Attachment' }))} />
             {message.role === 'instructor' && message.turnId && outcomes[message.turnId]?.status === 'cancelled' &&
               <p className="stopped-request">Request stopped.</p>}
@@ -337,9 +338,9 @@ export function ProjectWorkspace({ initialProject = null, initialTurnId }: { ini
                 onEdit={() => { setRequestText(message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')); messageBox.current?.focus(); }}
                 onNewProject={startNewProject} onAskForFix={askForFix} />}
           </article>)}
-          {streamingMessages.map(message => <article key={message.id} className="chat-message message-agent"><p className="speaker">CDK</p><p>{message.text}</p></article>)}
+          {streamingMessages.map(message => <article key={message.id} className="chat-message message-agent"><p className="speaker">CDK</p><ReplyText text={message.text} /></article>)}
         </div>
-        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{latestAgent ? `CDK: ${latestAgent.content.filter(block => block.type === 'text').map(block => block.text).join('')}` : ''}</div>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{latestAgent && <>CDK: <ReplyText text={messageText(latestAgent)} /></>}</div>
         {project && connection !== 'connected' && <div className="connection-notice"><p role="status">{connection === 'reconnecting' ? 'Reconnecting to your request…' : 'Connection lost. Try connecting again.'}</p>{connection === 'lost' && <button type="button" onClick={reconnect}>Try again</button>}</div>}
         {historyError && <div><p className="error" role="alert">Unable to load the conversation.</p><button type="button" onClick={reconnect}>Try loading the conversation again</button></div>}
         <div className={agent.ready ? 'sr-only' : 'sign-in-notice'} role="group" aria-label="Claude sign-in">

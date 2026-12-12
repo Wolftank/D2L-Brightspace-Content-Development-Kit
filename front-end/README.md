@@ -52,6 +52,7 @@ The dev server proxies `/api` to the back end at `http://127.0.0.1:3000`, or to 
 ### The chat
 
 - Instructor and agent messages stay in order. Each agent message in a request has its own bubble, including text before and after tool calls.
+- An agent message shows its markdown as formatted text. A link shows as its words and address, and HTML shows as text.
 - Send is disabled while a request runs, but the message box stays editable, so the next request can be drafted. A failed send keeps the draft.
 - Live progress and the working indicator are in the build panel. When a request ends they collapse to one line saying how it ended.
 - The progress feed follows the newest line, pauses when scrolled up, and resumes with Jump to latest or a new request.
@@ -115,6 +116,7 @@ A marker in the message picks a scenario. Markers the stub shares with the back 
 | `[drop-lost]` | The event stream is lost, and the feed says so until a reload |
 | `[send_again]`, `[try_later]`, and each other next step | The request fails with that next step |
 | "with design suggestions" | The build records two design suggestions |
+| `[markdown]` | The reply uses markdown: a heading, bold text, a list, code and a link |
 
 ## Tests
 
