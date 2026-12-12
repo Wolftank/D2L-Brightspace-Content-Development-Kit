@@ -430,7 +430,8 @@ describe('Claude models', () => {
     vi.doUnmock('node:child_process');
     vi.resetModules();
     vi.unstubAllEnvs();
-    await fs.rm(configDir, { recursive: true, force: true });
+    // The packaged Claude Code can still be writing to its config folder just after it closes, so the removal retries
+    await fs.rm(configDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('lists no models while the packaged Claude Code is signed out', async () => {
