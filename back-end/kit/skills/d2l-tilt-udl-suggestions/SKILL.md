@@ -30,8 +30,7 @@ background is `docs/TILT_UDL_Reference.docx` in the kit.
   clear while the assignment it prepares for names no criteria.
 - **A direct request**, such as "what would you improve in this assignment?",
   gets an answer in the chat that follows the same steps: at most three
-  suggestions, most useful first, each with its reason, written as ordinary
-  sentences with no list, as your reply rules require. Record nothing and
+  suggestions, most useful first, each with its reason. Record nothing and
   build nothing for it.
 
 ---

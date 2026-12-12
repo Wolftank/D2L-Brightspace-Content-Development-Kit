@@ -665,7 +665,7 @@ describe('mapClaudeStream: recorded fixture replay', () => {
       },
       { kind: 'status', text: 'Thinking…', category: 'thinking' as const },
       { kind: 'message_start' },
-      { kind: 'status', text: 'Updating you', category: 'other' },
+      { kind: 'status', text: 'Sending message', category: 'other' },
       { kind: 'text_delta', text: 'Created' },
       { kind: 'text_delta', text: ' h' },
       { kind: 'text_delta', text: 'ello' },

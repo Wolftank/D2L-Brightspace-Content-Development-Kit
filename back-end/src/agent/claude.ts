@@ -586,7 +586,7 @@ export async function* mapClaudeStream(
             if (block.type === 'thinking' || block.type === 'redacted_thinking') {
               yield { kind: 'status', text: THINKING, category: 'thinking' };
             } else if (block.type === 'text') {
-              yield { kind: 'status', text: 'Updating you', category: 'other' };
+              yield { kind: 'status', text: 'Sending message', category: 'other' };
             } else if (block.type === 'tool_use') {
               const summary = knownSummary(block.name, block.input, toolSummaries);
               if (summary) yield toolStart(block.id, block.name, summary, block.input);
